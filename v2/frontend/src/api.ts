@@ -31,7 +31,7 @@ export async function loadLifeNotes(kind?:LifeNote['kind']):Promise<LifeNote[]>{
 export async function addLifeNote(kind:LifeNote['kind'],title:string,content:string):Promise<LifeNote>{const response=await apiFetch(`${API_BASE}/api/life/notes`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({kind,title,content})});if(!response.ok)throw new Error('保存失败');return response.json();}
 export async function deleteLifeNote(id:string):Promise<void>{const response=await apiFetch(`${API_BASE}/api/life/notes/${id}`,{method:'DELETE'});if(!response.ok)throw new Error('删除失败');}
 export type QQMusicAction='search'|'daily'|'radio'|'charts'|'chart_detail'|'playlist'|'report';
-export interface QQMusicSong{songMid:string;songName:string;singerName:string;songH5Url?:string;rank?:number}
+export interface QQMusicSong{songMid:string;songName:string;singerName:string;songH5Url?:string;rank?:number;audioUrl?:string;playUrl?:string;songUrl?:string}
 export interface QQMusicChart{topId:number;topName:string;listenNum?:number;songList?:QQMusicSong[]}
 function qqMusicHeaders(contentType=false):Headers{const headers=new Headers(contentType?{'Content-Type':'application/json'}:undefined),key=currentQQMusicKey();if(key)headers.set('X-QQMusic-Key',key);return headers;}
 export async function qqMusicStatus():Promise<{configured:boolean}>{const response=await apiFetch(`${API_BASE}/api/qqmusic/status`,{headers:qqMusicHeaders()});if(!response.ok)throw new Error('无法读取 QQ 音乐状态');return response.json();}
