@@ -1,5 +1,5 @@
 import {ChangeEvent,FormEvent,useEffect,useMemo,useRef,useState} from 'react';
-import {acceptCandidates,addLifeNote,analyzeCandidates,answerCall,checkBackend,confirmRestore,controlExtractionJob,createExtractionJob,createLocalCandidates,createWorldbookEntry,currentAccessToken,currentApiBase,currentQQMusicKey,deleteLifeNote,deleteMedia,deleteMemory,deleteWorldbookEntry,downloadBackup,endCall,extractCallMemories,extractRecentChatMemories,loadCalls,loadCandidates,loadCompanionSettings,loadIntegrityReport,loadLifeNotes,loadMedia,loadMemories,loadMemoryEvidence,loadMessages,loadNotificationStatus,loadProfiles,loadProactiveEvents,loadWorldbook,openOutgoingCall,previewRestore,queryQQMusic,qqMusicStatus,reinforceMemory,rejectCandidates,replyInCall,retryFailedNotifications,runExtractionStep,saveAccessToken,saveApiBase,saveQQMusicKey,saveCompanionSettings,saveProfile,setMemoryStatus,startCall,streamMessage,subscribeToPush,synthesizeVoice,updateCandidate,updateMemory,updateWorldbookEntry,uploadChatHistory,uploadMedia} from './api';
+import {acceptCandidates,addLifeNote,analyzeCandidates,answerCall,checkBackend,confirmRestore,controlExtractionJob,createExtractionJob,createLocalCandidates,createWorldbookEntry,currentAccessToken,currentApiBase,currentQQMusicKey,deleteLifeNote,deleteMedia,deleteMemory,deleteWorldbookEntry,downloadBackup,endCall,extractCallMemories,extractRecentChatMemories,loadCalls,loadCandidates,loadCompanionSettings,loadIntegrityReport,loadLifeNotes,loadMedia,loadMemories,loadMemoryEvidence,loadMessages,loadNotificationStatus,loadProfiles,loadProactiveEvents,loadWorldbook,normalizeQQMusicKey,openOutgoingCall,previewRestore,queryQQMusic,qqMusicStatus,reinforceMemory,rejectCandidates,replyInCall,retryFailedNotifications,runExtractionStep,saveAccessToken,saveApiBase,saveQQMusicKey,saveCompanionSettings,saveProfile,setMemoryStatus,startCall,streamMessage,subscribeToPush,synthesizeVoice,updateCandidate,updateMemory,updateWorldbookEntry,uploadChatHistory,uploadMedia} from './api';
 import type {CompanionSettings} from './api';
 import type {CharacterProfile} from './api';
 import type {ProactiveEvent} from './api';
@@ -110,16 +110,17 @@ export function App(){
   const updateLifeDraft=(kind:'schedule'|'journal'|'cinema',field:'title'|'content',value:string)=>{const next={title:field==='title'?value:lifeTitle,content:field==='content'?value:lifeContent};setLifeTitle(next.title);setLifeContent(next.content);localStorage.setItem(`mlp_v2_${kind}_draft`,JSON.stringify(next));};
   async function saveLife(kind:LifeNote['kind']){if(busy)return;const title=(kind==='music'?lifeTitle||'一起听歌':lifeTitle).trim(),content=(kind==='music'?musicUrl:lifeContent).trim();if(!title||!content)return;setBusy(true);try{const item=await addLifeNote(kind,title,content);setLifeNotes(items=>[item,...items]);setLifeTitle('');setLifeContent('');if(kind==='music')setMusicUrl('');else localStorage.removeItem(`mlp_v2_${kind}_draft`);}catch(reason){setError(reason instanceof Error?reason.message:'保存失败');}finally{setBusy(false);}}
   async function connectQQMusic(){
-    const key=qqKeyDraft.trim();
+    const key=normalizeQQMusicKey(qqKeyDraft);
     if(!key){setQqConnectStatus('请先填写 QQ 音乐 API Key');return;}
+    if(!/^qmk-[A-Za-z0-9_-]+$/i.test(key)){setQqConnectStatus('这不是 QQ 音乐密钥：请粘贴 qmk- 开头的完整 Key');return;}
     if(busy)return;
     setBusy(true);setError('');setQqConnectStatus('正在验证连接…');
-    saveQQMusicKey(key);
+    saveQQMusicKey(key);setQqKeyDraft(key);
     try{
       const data=await queryQQMusic('daily');
-      setQqConfigured(true);setQqSongs(data.songs||data.songlist||data.trackList||[]);setQqCharts([]);setQqReport(null);setQqMusicTitle('今日推荐');setQqTab('daily');setQqConnectStatus('QQ 音乐已连接，这个 Key 只保存在当前设备。');
+      setQqConfigured(true);setQqSongs(data.songs||data.songlist||data.trackList||[]);setQqCharts([]);setQqReport(null);setQqMusicTitle('今日推荐');setQqTab('daily');setQqConnectStatus(`QQ 音乐已连接 · 密钥末四位 ${key.slice(-4)}`);
     }catch(reason){
-      saveQQMusicKey('');setQqConfigured(false);setQqConnectStatus(reason instanceof Error?reason.message:'QQ 音乐连接失败，请检查 Key');
+      setQqConfigured(false);setQqConnectStatus(`${reason instanceof Error?reason.message:'QQ 音乐连接失败'} · 本次使用密钥末四位 ${key.slice(-4)}`);
     }finally{setBusy(false);}
   }
   function disconnectQQMusic(){saveQQMusicKey('');setQqKeyDraft('');setQqConfigured(false);setQqSongs([]);setQqCharts([]);setQqReport(null);setQqConnectStatus('已断开 QQ 音乐');}  async function runQQMusic(action:'daily'|'search'|'charts'|'chart_detail'|'report',itemId?:number){if(busy)return;setBusy(true);setError('');try{const data=await queryQQMusic(action,{keyword:qqKeyword,item_id:itemId,period:'m'});setQqReport(null);if(action==='charts'){const charts=(data.groupList||[]).flatMap((group:any)=>group.groupTopList||[]);setQqCharts(charts);setQqSongs([]);setQqMusicTitle('QQ 音乐排行榜');}else if(action==='report'){setQqReport(data.monthData||data.weekData||data.dayData||data);setQqSongs([]);setQqCharts([]);setQqMusicTitle('我的听歌报告');}else{setQqSongs(data.songs||data.songlist||data.trackList||[]);setQqCharts([]);setQqMusicTitle(action==='daily'?'今日推荐':action==='search'?`搜索 · ${qqKeyword}`:(data.topName||'榜单详情'));}}catch(reason){setError(reason instanceof Error?reason.message:'QQ 音乐连接失败');}finally{setBusy(false);}}

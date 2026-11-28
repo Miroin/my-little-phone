@@ -7,7 +7,12 @@ export const currentAccessToken=()=>localStorage.getItem('mlp_v2_access_token')|
 export const currentQQMusicKey=()=>localStorage.getItem('mlp_v2_qqmusic_key')||'';
 export function saveApiBase(value:string){const normalized=value.trim().replace(/\/$/,'');if(!/^https?:\/\//i.test(normalized))throw new Error('请输入完整的 http 或 https 地址');API_BASE=normalized;localStorage.setItem('mlp_v2_api_base',normalized);}
 export function saveAccessToken(value:string){localStorage.setItem('mlp_v2_access_token',value.trim());}
-export function saveQQMusicKey(value:string){const key=value.trim();if(key)localStorage.setItem('mlp_v2_qqmusic_key',key);else localStorage.removeItem('mlp_v2_qqmusic_key');}
+export function normalizeQQMusicKey(value:string){
+  const trimmed=value.trim().replace(/^["']|["']$/g,'');
+  const embedded=trimmed.match(/qmk-[A-Za-z0-9_-]+/i)?.[0];
+  return embedded||trimmed;
+}
+export function saveQQMusicKey(value:string){const key=normalizeQQMusicKey(value);if(key)localStorage.setItem('mlp_v2_qqmusic_key',key);else localStorage.removeItem('mlp_v2_qqmusic_key');}
 async function apiFetch(input:RequestInfo|URL,init:RequestInit={}):Promise<Response>{
   const headers=new Headers(init.headers||{}),token=currentAccessToken();
   if(token)headers.set('X-MLP-Access-Token',token);

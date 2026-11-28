@@ -74,7 +74,11 @@ def build_router() -> APIRouter:
             raise HTTPException(status_code=502, detail="QQ 音乐暂时无法连接") from exc
         if response.is_error or payload.get("ret") not in (None, 0) or payload.get("sub_ret") not in (None, 0):
             message = payload.get("msg") or "QQ 音乐请求失败，请检查 Key"
-            raise HTTPException(status_code=502, detail=message)
+            codes = "/".join(str(value) for value in (payload.get("ret"), payload.get("sub_ret")) if value not in (None, 0))
+            detail = f"QQ 音乐官方返回：{message}"
+            if codes:
+                detail += f" （错误码 {codes}）"
+            raise HTTPException(status_code=502, detail=detail)
         return payload
 
     return router
