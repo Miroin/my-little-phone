@@ -1,0 +1,40 @@
+/* Readability and touch targets; keep each application's own composition. */
+.private-chat .chat-empty{min-height:0;width:100%;padding:32px 16px;flex:0 0 auto;gap:0}
+.private-chat .chat-empty .large-avatar{margin:0}
+.private-chat .chat-empty:before{margin-bottom:20px}
+.private-chat .chat-empty p{font-size:14px;line-height:1.7}
+.private-chat .chat-empty b{font-size:22px}
+.private-chat .messages>article{font-size:15px;overflow-wrap:anywhere}
+.private-chat .messages .chips{flex-wrap:wrap}
+.private-chat .chips button,.load-older,.qq-music-page .qq-tabs button,.qq-music-page .qq-my-tabs button{min-height:44px}
+.phone-shell .offline-banner{font-size:12px;line-height:1.5}
+.phone-shell .offline-banner button{min-height:36px}
+.feature-page>p,.atelier-subpage p,.music-heading p{font-size:13px!important;line-height:1.7!important}
+.feature-page .life-list p{font-size:15px;line-height:1.7;white-space:pre-wrap;overflow-wrap:anywhere}
+.feature-page .life-list small{font-size:12px}
+.feature-page .life-list button,.local-music-button{min-height:44px}
+.atelier-tools button>span,.atelier-tools em,.atelier-tools span>small,.atelier-tools span>em{font-size:12px;line-height:1.55}
+.atelier-tools button{overflow-wrap:anywhere}
+.qq-music-page .qq-song-list small,.qq-connected-bar,.qq-connect-panel>p,.qq-connect-panel label span{font-size:12px}
+.qq-music-page .qq-song-list b{font-size:16px}
+.qq-music-page .qq-song-main i{font-size:12px}
+.qq-music-page .qq-tabs button,.qq-music-page .qq-my-tabs button{font-size:13px}
+.qq-music-page .listening-player{display:flex;flex-direction:column;align-items:center;min-height:380px;padding:62px 22px 22px;gap:22px}
+.qq-music-page .listening-player:before{left:22px;right:auto;top:24px;font-size:8px;max-width:45%;line-height:1.6}
+.qq-music-page .listening-player .record{position:relative;top:auto;left:auto;flex:none;width:145px;height:145px}
+.qq-music-page .listening-player .record:before{inset:50px}
+.qq-music-page .listening-player .record i{inset:70px}
+.qq-music-page .listening-player .tonearm{top:80px}
+.qq-music-page .listening-player .player-copy{position:static;width:100%;min-width:0;margin:0;gap:7px}
+.qq-music-page .listening-player .player-copy b{font-size:21px;line-height:1.35;overflow-wrap:anywhere}
+.qq-music-page .listening-player .player-copy span{font-size:12px;line-height:1.6}
+.qq-music-page .listening-player .listening-presence{min-height:44px;top:12px}
+.qq-music-page .listening-player .listening-presence b{font-size:11px}
+.qq-music-page .listening-player .listening-mode-note{opacity:.8}
+.theme-berry .qq-music-page .listening-player .player-copy b{color:#493a3f}
+.theme-berry .listening-presence{color:#7b4f61}
+.local-music-button{font-size:13px}
+.phone-shell .error{font-size:13px;line-height:1.5;overflow-wrap:anywhere}
+.life-feedback{margin:0 0 16px!important;text-align:left}
+button:focus-visible{outline:2px solid #8b6c99;outline-offset:3px}
+@media(max-width:440px){.calendar-days>button span{font-size:14px}.calendar-week i{font-size:12px}.calendar-month-head span{font-size:11px}.calendar-space{padding-left:16px!important;padding-right:16px!important}.calendar-sheet{margin-right:8px}.private-chat .messages{padding:18px 14px}}

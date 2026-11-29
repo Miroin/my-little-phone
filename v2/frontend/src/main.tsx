@@ -8,6 +8,8 @@ import './phase3.css';
 import './phase4.css';
 import './phase5.css';
 import './berry-theme.css';
+import './usability.css';
+import './quiet-spaces.css';
 
 ReactDOM.createRoot(document.getElementById('root')!).render(<React.StrictMode><App/></React.StrictMode>);
 const isLocalPreview=['localhost','127.0.0.1'].includes(location.hostname);
