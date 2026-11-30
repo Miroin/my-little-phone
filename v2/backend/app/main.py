@@ -23,6 +23,7 @@ from .chat_import import build_router as build_chat_import_router, install_schem
 from .backup import build_router as build_backup_router
 from .memory_extract import build_router as build_memory_extract_router, install_extraction_schema, parse_candidate_payload
 from .persona import build_system_prompt, detect_scene
+from .chat_thoughts import THOUGHT_PROMPT
 from .voice import build_router as build_voice_router, install_voice_schema
 from .proactive import build_router as build_proactive_router, install_proactive_schema
 from .notifications import build_router as build_notification_router, install_notification_schema, vapid_config
@@ -360,7 +361,7 @@ def prepare_chat(body: ChatRequest) -> tuple[dict, list[sqlite3.Row], list[tuple
     prompt_memories = [*profiles, *worldbook, *prompt_memories, *feedback]
     payload = {
         "model": os.getenv("DEEPSEEK_MODEL", "deepseek-chat"),
-        "messages": [{"role": "system", "content": build_system_prompt(scene, prompt_memories)}, *[
+        "messages": [{"role": "system", "content": build_system_prompt(scene, prompt_memories) + THOUGHT_PROMPT}, *[
             {"role": "assistant" if item["speaker"] == "assistant" else "user", "content": item["text"]} for item in recent
         ]],
         "temperature": 0.8,

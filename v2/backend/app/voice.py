@@ -9,6 +9,7 @@ from typing import Callable
 
 from fastapi import APIRouter, Header, HTTPException, Query
 from fastapi.responses import FileResponse
+from .chat_thoughts import split_thought
 
 
 VOICE_MARKER = re.compile(r"^\s*(?:\[voice\]|\[\[voice\]\]|【voice】)\s*", re.IGNORECASE)
@@ -16,7 +17,8 @@ VOICE_MARKER = re.compile(r"^\s*(?:\[voice\]|\[\[voice\]\]|【voice】)\s*", re.
 
 def voice_text(value: str) -> tuple[bool, str]:
     matched = bool(VOICE_MARKER.match(value))
-    return matched, VOICE_MARKER.sub("", value, count=1).strip()
+    dialogue, _ = split_thought(value)
+    return matched, VOICE_MARKER.sub("", dialogue, count=1).strip()
 
 
 def install_voice_schema(connection: sqlite3.Connection) -> None:
@@ -115,7 +117,9 @@ def build_router(db_factory: Callable[[], sqlite3.Connection], now: Callable[[],
             audio, duration_ms = await _minimax_synthesize(transcript)
             path.write_bytes(audio)
             with db_factory() as connection:
-                connection.execute("UPDATE messages SET kind='voice',text=? WHERE id=?", (transcript, message_id))
+                _, thought = split_thought(message["text"])
+                stored = transcript + (f"\n[[心绪]]{thought}[[/心绪]]" if thought else "")
+                connection.execute("UPDATE messages SET kind='voice',text=? WHERE id=?", (stored, message_id))
                 connection.execute("UPDATE audio_assets SET duration_ms=?,status='ready',updated_at=? WHERE id=?", (duration_ms, now(), asset_id))
                 row = connection.execute("SELECT * FROM audio_assets WHERE id=?", (asset_id,)).fetchone()
             return {**dict(row), "audioUrl": f"/api/voice/assets/{asset_id}/audio"}

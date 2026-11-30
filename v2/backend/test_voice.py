@@ -58,3 +58,14 @@ assert proactive["text"] == "刚忙完，想用声音跟你说句话。"
 assert generated_texts == ["喂，听得见吗？", "刚忙完，想用声音跟你说句话。"]
 
 print("voice message schema test passed")
+
+# Character thoughts are stored across synthesis and reload, but never spoken.
+from app.chat_thoughts import split_thought
+original = "[[voice]] 我在呢。\n[[心绪]]想陪她多待一会儿。[[/心绪]]"
+assert voice_text(original) == (True, "我在呢。")
+with main.db() as connection:
+    connection.execute("INSERT INTO messages VALUES(?,?,?,?,?,?)", ("thought-voice", "assistant", "text", original, main.now(), None))
+assert client.post("/api/voice/messages/thought-voice").status_code == 200
+assert generated_texts[-1] == "我在呢。"
+reloaded = next(message for message in client.get("/api/messages").json() if message["id"] == "thought-voice")
+assert split_thought(reloaded["text"]) == ("我在呢。", "想陪她多待一会儿。")

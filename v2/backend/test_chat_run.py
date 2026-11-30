@@ -14,6 +14,7 @@ user, _, selected, payload, run_id, cached = main.prepare_chat(body)
 assert run_id == "fixed-request-001"
 assert cached == ""
 assert payload["stream"] is True
+assert "[[心绪]]" in payload["messages"][0]["content"]
 assert "先具体接住感受" in payload["messages"][0]["content"]
 
 assistant = main.finish_chat(run_id, "嗯，不讲道理。你靠过来，我陪你待着。", selected)

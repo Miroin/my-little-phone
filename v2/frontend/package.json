@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build --base ./",
+    "test:chat": "node --experimental-strip-types tests/chat-presentation.mjs",
     "preview": "vite preview",
     "app:sync": "npm run build && cap sync",
     "app:android": "npm run app:sync && cap open android",

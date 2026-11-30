@@ -56,6 +56,7 @@ jobs:
           cache-dependency-path: v2/frontend/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
+      - run: pnpm test:chat
 
   backend-image:
     runs-on: ubuntu-latest

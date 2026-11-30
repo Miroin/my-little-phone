@@ -17,6 +17,12 @@ from app import main
 client = TestClient(main.app)
 main.create_memory(main.MemoryCreate(layer="relationship", content="难过时先陪伴", status="active", importance=9))
 client.put("/api/profiles/shenyan", json={"display_name": "沈砚", "categories": {"relationship": "陈钰的恋人"}})
+import base64
+avatar = "data:image/jpeg;base64," + base64.b64encode(b"\xff\xd8\xffavatar\xff\xd9").decode()
+assert client.put("/api/profiles/shenyan/avatar", json={"image": avatar}).status_code == 200
+with main.db() as connection:
+    connection.execute("INSERT INTO messages VALUES(?,?,?,?,?,?)", ("saved-thought", "assistant", "text", "过来坐。\n[[心绪]]希望她放松一点。[[/心绪]]", main.now(), None))
+connection.close()
 client.post("/api/life/notes", json={"kind": "home", "title": "周末", "content": "一起吃火锅"})
 client.put("/api/life/home-state", json={"version": 1, "scene": "ground", "actors": {"chenyu": {"x": 8, "y": 7, "facing": 0}}, "pet_names": {"dog": "团子", "cat": "阿比"}, "furniture": {}})
 photo = client.post("/api/life/media", files={"file": ("photo.png", b"fake-png-data", "image/png")}, data={"title": "合照"})
@@ -43,6 +49,8 @@ invalid = client.post("/api/backups/restore-preview", files={"file": ("bad.json"
 assert invalid.status_code == 400
 
 # 在全新空数据库中恢复，扩展表和相册文件也不能丢失。
+import gc
+gc.collect()  # Release sqlite context-manager connections before unlinking on Windows.
 db_path.unlink()
 fresh_preview = client.post("/api/backups/restore-preview", files={"file": ("backup.json", exported.content, "application/json")})
 assert fresh_preview.status_code == 201, fresh_preview.text
@@ -54,5 +62,7 @@ assert fresh_confirmed.json()["inserted"]["media_assets"] == 1
 assert fresh_confirmed.json()["inserted"]["home_game_state"] == 1
 assert client.get("/api/profiles").json()[0]["categories"]["relationship"] == "陈钰的恋人"
 assert len(client.get("/api/life/media").json()) == 1
+assert next(item for item in client.get("/api/profiles").json() if item["subject"] == "shenyan")["avatarUrl"] == avatar
+assert "希望她放松一点" in next(item for item in client.get("/api/messages").json() if item["id"] == "saved-thought")["text"]
 
 print("backup validation test passed")

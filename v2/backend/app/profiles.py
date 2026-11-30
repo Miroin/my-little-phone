@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import base64
+import binascii
 import sqlite3
 from typing import Callable, Literal
 
@@ -16,6 +18,10 @@ class ProfileUpdate(BaseModel):
     categories: dict[str, str]
 
 
+class AvatarUpdate(BaseModel):
+    image: str = Field(max_length=350000)
+
+
 def install_profile_schema(connection: sqlite3.Connection, now: Callable[[], str], seed: bool = True) -> None:
     connection.execute(
         """CREATE TABLE IF NOT EXISTS character_profiles(
@@ -28,7 +34,9 @@ def install_profile_schema(connection: sqlite3.Connection, now: Callable[[], str
 
 
 def profile_dict(row: sqlite3.Row) -> dict:
-    return {"subject": row["subject"], "displayName": row["display_name"], "categories": json.loads(row["categories_json"]), "updatedAt": row["updated_at"]}
+    categories = json.loads(row["categories_json"])
+    avatar = categories.pop("_avatar", "")
+    return {"subject": row["subject"], "displayName": row["display_name"], "categories": categories, "avatarUrl": avatar, "updatedAt": row["updated_at"]}
 
 
 def profile_prompt(connection: sqlite3.Connection, now: Callable[[], str]) -> list[str]:
@@ -61,11 +69,35 @@ def build_router(db_factory: Callable[[], sqlite3.Connection], now: Callable[[],
         categories = {key: str(body.categories.get(key) or "").strip()[:3000] for key in PROFILE_CATEGORIES}
         with db_factory() as connection:
             install_profile_schema(connection, now)
+            previous = connection.execute("SELECT categories_json FROM character_profiles WHERE subject=?", (subject,)).fetchone()
+            if previous:
+                categories["_avatar"] = json.loads(previous[0]).get("_avatar", "")
             connection.execute(
                 "UPDATE character_profiles SET display_name=?,categories_json=?,updated_at=? WHERE subject=?",
                 (body.display_name.strip(), json.dumps(categories, ensure_ascii=False), now(), subject),
             )
             row = connection.execute("SELECT * FROM character_profiles WHERE subject=?", (subject,)).fetchone()
         return profile_dict(row)
+
+    @router.put("/{subject}/avatar")
+    def update_avatar(subject: ProfileSubject, body: AvatarUpdate) -> dict:
+        # Store alongside the existing profile JSON so full/cloud backups keep it.
+        if body.image:
+            prefix = "data:image/jpeg;base64,"
+            try:
+                if not body.image.startswith(prefix):
+                    raise ValueError()
+                decoded = base64.b64decode(body.image[len(prefix):], validate=True)
+                if not decoded.startswith(b"\xff\xd8\xff") or not decoded.endswith(b"\xff\xd9"):
+                    raise ValueError()
+            except (ValueError, binascii.Error):
+                raise HTTPException(status_code=400, detail="头像格式无效，请重新选择图片")
+        with db_factory() as connection:
+            install_profile_schema(connection, now)
+            row = connection.execute("SELECT * FROM character_profiles WHERE subject=?", (subject,)).fetchone()
+            categories = json.loads(row["categories_json"])
+            categories["_avatar"] = body.image
+            connection.execute("UPDATE character_profiles SET categories_json=?,updated_at=? WHERE subject=?", (json.dumps(categories, ensure_ascii=False), now(), subject))
+            return profile_dict(connection.execute("SELECT * FROM character_profiles WHERE subject=?", (subject,)).fetchone())
 
     return router
