@@ -28,6 +28,19 @@ client.put("/api/life/home-state", json={"version": 1, "scene": "ground", "actor
 photo = client.post("/api/life/media", files={"file": ("photo.png", b"fake-png-data", "image/png")}, data={"title": "合照"})
 assert photo.status_code == 201
 
+# Life state and self-authored tools must survive a full restore, not just export.
+assert client.put('/api/companion/life-clock', json={'enabled': False}).status_code == 200
+from app.companion_life import record_life_event
+with main.db() as connection:
+    record_life_event(connection, main.now(), 'backup-life-event', 'affection')
+    connection.execute("INSERT INTO companion_site_settings(id,enabled) VALUES(1,0)")
+    connection.execute("INSERT INTO companion_site_versions VALUES(?,?,?,?,?,?,?,?)",
+        ('backup-tool', 'active', 'Test tool', 'Backup test', '<button>Count</button>', '', 'void 0;', main.now()))
+    connection.execute("INSERT INTO companion_site_data VALUES(?,?,?)", ('backup-tool', '{"count":7}', main.now()))
+    connection.execute("INSERT INTO repository_autonomy_settings(id,enabled) VALUES(1,0)")
+    connection.execute("INSERT INTO repository_autonomy_runs(id,base_sha,status,summary,created_at,updated_at) VALUES(?,?,?,?,?,?)", ('backup-release','a'*40,'failed','Test release record',main.now(),main.now()))
+connection.close()
+
 exported = client.get("/api/backups/export")
 assert exported.status_code == 200
 envelope = exported.json()
@@ -64,5 +77,16 @@ assert client.get("/api/profiles").json()[0]["categories"]["relationship"] == "�
 assert len(client.get("/api/life/media").json()) == 1
 assert next(item for item in client.get("/api/profiles").json() if item["subject"] == "shenyan")["avatarUrl"] == avatar
 assert "希望她放松一点" in next(item for item in client.get("/api/messages").json() if item["id"] == "saved-thought")["text"]
+assert client.get('/api/companion/life-state').json()['circadian']['enabled'] is False
+assert client.get('/api/companion/life-state').json()['last_intimacy_at']
+restored_site = client.get('/api/companion/site').json()
+assert restored_site['enabled'] is False
+assert restored_site['active']['id'] == 'backup-tool'
+assert client.get('/api/companion/site/data/backup-tool').json()['value'] == {'count': 7}
+assert client.get('/api/companion/repository').json()['enabled'] is False
+assert client.get('/api/companion/repository').json()['runs'][0]['id'] == 'backup-release'
+with main.db() as connection:
+    assert connection.execute("SELECT count(*) FROM companion_life_events WHERE id='backup-life-event'").fetchone()[0] == 1
+connection.close()
 
 print("backup validation test passed")

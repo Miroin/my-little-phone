@@ -19,6 +19,9 @@ BACKUP_TABLES = (
     "extraction_runs", "extraction_jobs", "extraction_chunks", "chat_runs", "audio_assets", "character_profiles",
     "companion_settings", "proactive_events",
     "life_notes", "media_assets", "home_game_state", "worldbook_entries",
+    "companion_life", "companion_life_events",
+    "companion_site_settings", "companion_site_versions", "companion_site_data",
+    "repository_autonomy_settings", "repository_autonomy_runs",
 )
 BACKUP_MAX_BYTES = max(1, int(os.getenv("MLP_BACKUP_MAX_MB", "512"))) * 1024 * 1024
 

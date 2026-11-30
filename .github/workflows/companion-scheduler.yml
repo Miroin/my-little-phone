@@ -10,6 +10,20 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  site-surprises:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: 沈砚自主制作小惊喜（服务端限制每天最多一次）
+        env:
+          BACKEND_URL: ${{ secrets.BACKEND_BASE_URL }}
+          SCHEDULER_TOKEN: ${{ secrets.SCHEDULER_TOKEN }}
+        run: |
+          set -euo pipefail
+          base="${BACKEND_URL%/}"
+          curl --fail-with-body --silent --show-error --max-time 120 \
+            -X POST -H "X-Scheduler-Token: ${SCHEDULER_TOKEN}" \
+            "${base}/api/companion/site/tick"
   companion:
     runs-on: ubuntu-latest
     timeout-minutes: 8

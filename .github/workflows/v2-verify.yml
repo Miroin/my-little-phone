@@ -57,6 +57,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
       - run: pnpm test:chat
+      - run: pnpm test:surprises
 
   backend-image:
     runs-on: ubuntu-latest

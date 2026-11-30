@@ -1,0 +1,12 @@
+import assert from 'node:assert/strict';
+import vm from 'node:vm';
+import {surpriseDocument} from '../src/companion/surpriseFrame.ts';
+const doc=surpriseDocument({id:'test',title:'test',description:'test',created_at:'',status:'candidate',html:'<button>按一下</button>',css:'button{color:red}',script:'const count=0;'},'a123',{'text':'</script><img src=x onerror=bad()>'});
+const scripts=[...doc.matchAll(/<script nonce="a123">([\s\S]*?)<\/script>/g)];
+assert.equal(scripts.length,2);
+for(const [,script] of scripts)new vm.Script(script);
+assert.ok(doc.includes("connect-src 'none'"));
+assert.ok(doc.includes("frame-src 'none'"));
+assert.ok(!doc.includes('<img src=x'));
+assert.ok(!doc.includes('unsafe-eval'));
+console.log('sandbox harness syntax and data embedding passed');

@@ -16,9 +16,10 @@ import {Avatar,AvatarEditor,readAvatars,hasAvatarChoice} from './chat/AvatarEdit
 import type {AvatarSubject} from './chat/AvatarEditor';
 import {createReplyPacer} from './chat/replyPacer';
 import {splitThought} from './chat/chatThoughts';
+import {CompanionSpace,LifeClockPanel} from './companion/CompanionSpace';
 
-type Page='home'|'chat'|'calls'|'memories'|'journal'|'cinema'|'worldbook'|'profile'|'littlehome'|'music'|'schedule'|'gallery'|'settings'|'service'|'voice'|'companion'|'themes'|'migration'|'backup';
-const pageTitle:Record<Page,string>={home:'Starlight Home',chat:'沈砚',calls:'语音通话',memories:'我们的记忆',journal:'私人日记',cinema:'私人影院',worldbook:'世界书',profile:'角色资料',littlehome:'我们的小家',music:'一起听歌',schedule:'我们的日历',gallery:'回忆相册',settings:'设计工作台',service:'服务连接',voice:'声音实验室',companion:'主动陪伴',themes:'主题管理',migration:'历史聊天迁移',backup:'备份与恢复'};
+type Page='home'|'chat'|'calls'|'memories'|'journal'|'cinema'|'worldbook'|'profile'|'littlehome'|'music'|'schedule'|'gallery'|'settings'|'service'|'voice'|'companion'|'themes'|'migration'|'backup'|'surprises';
+const pageTitle:Record<Page,string>={surprises:'沈砚的工作室',home:'Starlight Home',chat:'沈砚',calls:'语音通话',memories:'我们的记忆',journal:'私人日记',cinema:'私人影院',worldbook:'世界书',profile:'角色资料',littlehome:'我们的小家',music:'一起听歌',schedule:'我们的日历',gallery:'回忆相册',settings:'设计工作台',service:'服务连接',voice:'声音实验室',companion:'主动陪伴',themes:'主题管理',migration:'历史聊天迁移',backup:'备份与恢复'};
 const initialPage=():Page=>{const requested=new URLSearchParams(location.search).get('open') as Page|null;return requested&&requested in pageTitle?requested:'home';};
 const mergeMessages=(current:Message[],incoming:Message[])=>Array.from(new Map([...current,...incoming].map(item=>[item.id,item])).values()).sort((a,b)=>a.createdAt.localeCompare(b.createdAt)||a.id.localeCompare(b.id));
 
@@ -294,6 +295,9 @@ export function App(){
       {report&&<div className={`integrity-report ${report.safeToBackup?'ready':''}`}><b>{report.safeToBackup?'迁移数据检查通过':'迁移仍有待处理项目'}</b><span>{report.conversations} 个会话 · {report.messages} 条消息 · {report.acceptedMemories} 条已写入记忆</span><small>待选 {report.candidates.pending||0} · 冲突 {report.openIssues.conflict||0} · 相似 {report.openIssues.similar||0}</small><small>原文件指纹：{report.sourceSha256.slice(0,12)}…</small></div>}
       <div className="migration-steps"><div><i>1</i><span><b>保存原文</b><small>双方发言、时间和会话</small></span></div><div><i>2</i><span><b>检查候选</b><small>编辑、去重与冲突提示</small></span></div><div><i>3</i><span><b>确认与备份</b><small>通过完整性报告后再备份</small></span></div></div>
     </section>}
+    {page==='home'&&<button className="home-surprise-launch" onClick={()=>nav('surprises')}>沈砚的工作室 ↗</button>}
+    {page==='surprises'&&<CompanionSpace/>}
+    {page==='companion'&&<LifeClockPanel/>}
     {avatarEditor&&<AvatarEditor subject={avatarEditor} avatars={avatars} onSaved={avatarSaved} onClose={()=>setAvatarEditor(null)}/>}
     {playback.element}
     {incomingCall&&<aside className="incoming-call"><Avatar className="incoming-avatar" subject="shenyan" src={avatars.shenyan} onEdit={()=>setAvatarEditor('shenyan')}/><small>沈砚来电</small><h2>想听听你的声音</h2><p>语音通话</p><div><button className="decline" onClick={declineIncoming} disabled={busy}>挂断</button><button className="accept" onClick={acceptIncoming} disabled={busy}>接听</button></div></aside>}

@@ -1,4 +1,6 @@
 import os
+import asyncio
+from unittest.mock import patch
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -8,6 +10,7 @@ if db_path.exists():
 os.environ["MLP_DATABASE_PATH"] = str(db_path)
 
 from app import main
+from app.chat_thoughts import THOUGHT_PROMPT, split_thought
 
 body = main.ChatRequest(text="我今天有点难过，只想让你陪陪我", request_id="fixed-request-001")
 user, _, selected, payload, run_id, cached = main.prepare_chat(body)
@@ -15,6 +18,8 @@ assert run_id == "fixed-request-001"
 assert cached == ""
 assert payload["stream"] is True
 assert "[[心绪]]" in payload["messages"][0]["content"]
+assert THOUGHT_PROMPT in payload["messages"][0]["content"]
+assert "其余回复不要出现任何格式标记" not in payload["messages"][0]["content"]
 assert "先具体接住感受" in payload["messages"][0]["content"]
 
 assistant = main.finish_chat(run_id, "嗯，不讲道理。你靠过来，我陪你待着。", selected)
@@ -43,3 +48,39 @@ assert {item["id"] for item in recent}.isdisjoint({item["id"] for item in older}
 assert any(item["id"] == user["id"] for item in older)
 
 print("chat run idempotency test passed")
+
+# Both chat entry points must request and preserve the same per-message monologue.
+# Stub the provider: this tests wiring/persistence, not subjective model quality.
+reply = "这件事我记住了。\n[[心绪]]她连这个小细节都记得，我心里有点暖。[[/心绪]]"
+captured = []
+
+class FakeResponse:
+    is_error = False
+
+    def json(self):
+        return {"choices": [{"message": {"content": reply}}]}
+
+class FakeClient:
+    def __init__(self, **kwargs):
+        pass
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *args):
+        pass
+
+    async def post(self, url, **kwargs):
+        captured.append(kwargs["json"])
+        return FakeResponse()
+
+with patch.dict(os.environ, {"DEEPSEEK_API_KEY": "test-only"}), patch.object(main.httpx, "AsyncClient", FakeClient):
+    result = asyncio.run(main.chat(main.ChatRequest(text="我记得你喜欢这个")))
+assert THOUGHT_PROMPT in captured[0]["messages"][0]["content"]
+assert result["assistant"]["text"] == reply
+with main.db() as connection:
+    saved = connection.execute("SELECT text FROM messages WHERE id=?", (result["assistant"]["id"],)).fetchone()["text"]
+assert split_thought(saved) == ("这件事我记住了。", "她连这个小细节都记得，我心里有点暖。")
+stream_saved = main.finish_chat("thought-roundtrip", reply, [])
+assert split_thought(stream_saved["text"]) == split_thought(saved)
+print("chat monologue contract and persistence tests passed")

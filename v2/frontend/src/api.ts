@@ -13,7 +13,7 @@ export function normalizeQQMusicKey(value:string){
   return embedded||trimmed;
 }
 export function saveQQMusicKey(value:string){const key=normalizeQQMusicKey(value);if(key)localStorage.setItem('mlp_v2_qqmusic_key',key);else localStorage.removeItem('mlp_v2_qqmusic_key');}
-async function apiFetch(input:RequestInfo|URL,init:RequestInit={}):Promise<Response>{
+export async function apiFetch(input:RequestInfo|URL,init:RequestInit={}):Promise<Response>{
   const headers=new Headers(init.headers||{}),token=currentAccessToken();
   if(token)headers.set('X-MLP-Access-Token',token);
   return window.fetch(input,{...init,headers});

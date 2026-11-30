@@ -8,6 +8,7 @@ from typing import Callable, Literal
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
+from .companion_life import life_context
 
 ProfileSubject = Literal["shenyan", "user"]
 PROFILE_CATEGORIES = ("identity", "appearance", "personality", "relationship", "habits", "life")
@@ -49,6 +50,12 @@ def profile_prompt(connection: sqlite3.Connection, now: Callable[[], str]) -> li
             value = str(categories.get(key) or "").strip()
             if value:
                 output.append(f"[档案/{name}/{labels[key]}] {value}")
+    output.append(life_context(connection, now()))
+    if connection.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='repository_autonomy_runs'").fetchone():
+        updates = connection.execute("SELECT status,summary,updated_at FROM repository_autonomy_runs ORDER BY created_at DESC LIMIT 3").fetchall()
+        if updates:
+            output.append('[网站自主更新实况] 下面是执行系统记录，只有 deployed 表示已验证上线；其他状态不能说已经改好了。没有记录的修改不要编造。')
+            output.extend(f"[网站更新/{item['status']}/{item['updated_at']}] {item['summary']}" for item in updates)
     return output
 
 

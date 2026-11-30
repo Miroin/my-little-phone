@@ -1,0 +1,134 @@
+name: 沈砚自主改进整个网站
+
+on:
+  schedule:
+    - cron: '17,47 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: shenyan-autonomous-website
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    outputs:
+      action: ${{ steps.plan.outputs.action }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+      - name: 决定本次修改并生成精确补丁
+        id: plan
+        env:
+          BACKEND_URL: ${{ secrets.BACKEND_BASE_URL }}
+          SCHEDULER_TOKEN: ${{ secrets.SCHEDULER_TOKEN }}
+        run: python .github/scripts/autonomous_site.py prepare
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: autonomy-plan
+          path: ${{ runner.temp }}/autonomy-plan.json
+          if-no-files-found: ignore
+          retention-days: 7
+
+  verify:
+    needs: plan
+    if: needs.plan.outputs.action == 'edit' || needs.plan.outputs.action == 'rollback'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: autonomy-plan
+          path: ${{ runner.temp }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: python -m pip install -r v2/backend/requirements.txt
+      - run: pnpm --dir v2/frontend install --frozen-lockfile
+      - name: 在没有发布凭证的独立环境应用改动
+        run: python .github/scripts/autonomous_site.py apply
+      - name: 后端原有功能回归
+        working-directory: v2/backend
+        run: |
+          set -euo pipefail
+          for test_file in test_*.py; do python "$test_file"; done
+      - name: 前端类型、构建、聊天和隔离运行检查
+        working-directory: v2/frontend
+        run: |
+          set -euo pipefail
+          pnpm build
+          pnpm test:chat
+          pnpm test:surprises
+      - uses: actions/upload-artifact@v4
+        with:
+          name: verified-autonomy-dist
+          path: v2/frontend/dist
+          retention-days: 7
+
+  publish:
+    needs: [plan, verify]
+    if: needs.verify.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      pages: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: autonomy-plan
+          path: ${{ runner.temp }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: verified-autonomy-dist
+          path: ${{ runner.temp }}/verified-dist
+      - name: 备份、确认未暂停、原子发布并核对上线版本
+        env:
+          BACKEND_URL: ${{ secrets.BACKEND_BASE_URL }}
+          SCHEDULER_TOKEN: ${{ secrets.SCHEDULER_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+          RENDER_DEPLOY_HOOK: ${{ secrets.RENDER_DEPLOY_HOOK }}
+        run: python .github/scripts/autonomous_site.py publish
+
+  report-failure:
+    needs: [plan, verify, publish]
+    if: always() && (needs.verify.result == 'failure' || needs.publish.result == 'failure' || needs.verify.result == 'cancelled')
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: autonomy-plan
+          path: ${{ runner.temp }}
+      - name: 记录失败，不静默宣称发布成功
+        env:
+          BACKEND_URL: ${{ secrets.BACKEND_BASE_URL }}
+          SCHEDULER_TOKEN: ${{ secrets.SCHEDULER_TOKEN }}
+        run: python .github/scripts/autonomous_site.py failed

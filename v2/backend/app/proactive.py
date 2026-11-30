@@ -15,6 +15,7 @@ from .notifications import enqueue_notification
 from .persona import CORE_PERSONA, INTERACTION, RELATIONSHIP
 from .profiles import profile_prompt
 from .worldbook import worldbook_prompt
+from .companion_life import advance_morning
 
 
 class CompanionSettings(BaseModel):
@@ -97,6 +98,7 @@ def build_router(db_factory: Callable[[], sqlite3.Connection], now: Callable[[],
         with db_factory() as connection:
             install_proactive_schema(connection, now)
             settings = connection.execute("SELECT * FROM companion_settings WHERE id=1").fetchone()
+            advance_morning(connection, now())
             if not settings["enabled"]:
                 return {"action": "wait", "reason": "主动陪伴已关闭"}
             local = datetime.now(ZoneInfo(settings["timezone"]))

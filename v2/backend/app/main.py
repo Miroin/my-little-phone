@@ -24,6 +24,9 @@ from .backup import build_router as build_backup_router
 from .memory_extract import build_router as build_memory_extract_router, install_extraction_schema, parse_candidate_payload
 from .persona import build_system_prompt, detect_scene
 from .chat_thoughts import THOUGHT_PROMPT
+from .companion_life import install_life_clock, advance_morning, record_life_event, build_router as build_life_clock_router
+from .site_surprises import install_site_schema, build_router as build_site_router
+from .repository_autonomy import install_repository_schema, build_router as build_repository_router
 from .voice import build_router as build_voice_router, install_voice_schema
 from .proactive import build_router as build_proactive_router, install_proactive_schema
 from .notifications import build_router as build_notification_router, install_notification_schema, vapid_config
@@ -150,6 +153,9 @@ def db() -> sqlite3.Connection:
     install_profile_schema(connection, now, seed=False)
     install_life_schema(connection)
     install_worldbook_schema(connection)
+    install_life_clock(connection)
+    install_site_schema(connection)
+    install_repository_schema(connection)
     return connection
 
 
@@ -163,6 +169,9 @@ app.include_router(build_profile_router(db, now))
 app.include_router(build_life_router(db, now, new_id))
 app.include_router(build_worldbook_router(db, now, new_id))
 app.include_router(build_qqmusic_router())
+app.include_router(build_life_clock_router(db, now))
+app.include_router(build_site_router(db, now, new_id))
+app.include_router(build_repository_router(db, now, new_id))
 
 
 class ChatRequest(BaseModel):
@@ -350,6 +359,8 @@ def prepare_chat(body: ChatRequest) -> tuple[dict, list[sqlite3.Row], list[tuple
             )
         recent = list(connection.execute("SELECT speaker,text FROM messages ORDER BY created_at DESC LIMIT 24"))[::-1]
         scene = detect_scene(user["text"])
+        advance_morning(connection, now())
+        record_life_event(connection, user["createdAt"], run_id, scene.name)
         selected = retrieve_memories(connection, user["text"], 8)
         profiles = profile_prompt(connection, now)
         worldbook = worldbook_prompt(connection, user["text"])
@@ -389,7 +400,7 @@ def finish_chat(run_id: str, answer: str, selected: list[tuple[sqlite3.Row, floa
 def health() -> dict:
     with db() as connection:
         memory_count = connection.execute("SELECT COUNT(*) FROM memory_items WHERE status!='deleted'").fetchone()[0]
-    return {"ok": True, "database": DB_PATH.name, "modelConfigured": bool(os.getenv("DEEPSEEK_API_KEY")), "memorySchema": 2, "memoryCount": memory_count}
+    return {"ok": True, "database": DB_PATH.name, "modelConfigured": bool(os.getenv("DEEPSEEK_API_KEY")), "memorySchema": 2, "memoryCount": memory_count, "revision": os.getenv("RENDER_GIT_COMMIT", "")}
 
 
 @app.post("/api/cloud-backup/sync")
@@ -985,6 +996,8 @@ async def chat(body: ChatRequest) -> dict:
         connection.execute("INSERT INTO messages VALUES(?,?,?,?,?,?)", (user["id"], user["speaker"], user["kind"], user["text"], user["createdAt"], None))
         recent = list(connection.execute("SELECT speaker,text FROM messages ORDER BY created_at DESC LIMIT 24"))[::-1]
         scene = detect_scene(user["text"])
+        advance_morning(connection, now())
+        record_life_event(connection, user["createdAt"], user["id"], scene.name)
         selected = retrieve_memories(connection, user["text"], 8)
         profiles = profile_prompt(connection, now)
         feedback = interaction_feedback(connection, scene.name)
@@ -996,7 +1009,7 @@ async def chat(body: ChatRequest) -> dict:
     elif legacy:
         prompt_memories = [f"[旧版/{item['category']}] {item['text']}" for item in legacy]
     prompt_memories = [*profiles, *prompt_memories, *feedback]
-    system = build_system_prompt(scene, prompt_memories)
+    system = build_system_prompt(scene, prompt_memories) + THOUGHT_PROMPT
     payload = {
         "model": os.getenv("DEEPSEEK_MODEL", "deepseek-chat"),
         "messages": [{"role": "system", "content": system}, *[{"role": "assistant" if item["speaker"] == "assistant" else "user", "content": item["text"]} for item in recent]],
