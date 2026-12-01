@@ -177,6 +177,69 @@ def backup():
         raise ValueError('No verified fresh backup; release stopped')
 
 
+def trigger_backend_deploy():
+    hook = os.getenv('RENDER_DEPLOY_HOOK', '').strip()
+    if not hook.startswith('https://api.render.com/deploy/'):
+        raise ValueError('Missing or unexpected deployment hook')
+    with urllib.request.urlopen(urllib.request.Request(hook, data=b''), timeout=30) as response:
+        response.read()
+
+
+def recover_deployment():
+    """Retry a verified published release, never generate or execute application code."""
+    state = api('/api/companion/repository')
+    pending = next((r for r in state['runs'] if r['status'] in
+                    {'published', 'deployment_pending', 'publishing'} and r.get('commit_sha')), None)
+    if not pending or not state['enabled']:
+        print('No active pending deployment.')
+        return
+    base = git('rev-parse', 'HEAD')
+    previous = pending['commit_sha']
+    if not re.fullmatch('[0-9a-f]{40}', previous):
+        raise ValueError('Invalid pending revision')
+    # A release-infrastructure fix may follow the verified application commit.
+    # Never redeploy an unrelated or subsequently changed application on its behalf.
+    git('merge-base', '--is-ancestor', previous, base)
+    changed = git('diff', '--name-only', previous, base).splitlines()
+    if any(not path.startswith('.github/') for path in changed):
+        raise ValueError('Application changed after pending release; recovery stopped')
+    if state.get('revision') != base:
+        if not os.getenv('RENDER_DEPLOY_HOOK', '').strip():
+            print('Deployment remains pending: no deployment hook configured.')
+            return
+        backup()
+        fresh = api('/api/companion/repository')
+        current = next((r for r in fresh['runs'] if r['id'] == pending['id']), None)
+        if not fresh['enabled'] or not current or current['status'] != pending['status']:
+            raise ValueError('Deployment paused or changed before recovery')
+        git('fetch', 'origin', 'main', 'next-development')
+        if any(git('rev-parse', 'origin/'+branch) != base for branch in ['main', 'next-development']):
+            raise ValueError('Remote revision changed before recovery')
+        trigger_backend_deploy()
+        print('Backend deployment requested; checking running revision.')
+    for attempt in range(40):
+        try:
+            with urllib.request.urlopen(os.environ['BACKEND_URL'].rstrip('/')+'/health', timeout=10) as response:
+                health = json.load(response)
+            with urllib.request.urlopen('https://miroin.github.io/my-little-phone/v2-preview/revision.json?t='+base, timeout=10) as response:
+                page = json.load(response)
+        except Exception:
+            health, page = {}, {}
+        if health.get('revision') == base and page.get('run') == pending['id']:
+            fresh = api('/api/companion/repository')
+            current = next((r for r in fresh['runs'] if r['id'] == pending['id']), None)
+            if not current or current['status'] not in {'published', 'deployment_pending', 'publishing'}:
+                raise ValueError('Release record changed during deployment')
+            summary = pending['summary'].split('；代码已推送，尚未确认')[0]
+            finish({'run_id': pending['id']}, 'deployed', summary, previous)
+            backup()
+            print('Verified backend revision '+base+' and matching frontend release; backup saved.')
+            return
+        if attempt < 39:
+            time.sleep(15)
+    raise TimeoutError('Deployment not confirmed; existing pending record retained')
+
+
 def publish(plan,dist):
     # This fresh job has not executed the generated application code.
     git('fetch','origin','main','next-development')
@@ -201,7 +264,7 @@ def publish(plan,dist):
             raise ValueError('Missing verified frontend build')
         (ROOT/'v2-preview'/'revision.json').write_text(json.dumps({'run':plan['run_id']}),encoding='utf-8')
     git('config','user.name','Shenyan')
-    git('config','user.email','shenyan@users.noreply.github.com')
+    git('config','user.email','shenyan@my-little-phone.invalid')
     git('add','v2/frontend/src','v2/backend/app','v2-preview')
     git('commit','-m','Shenyan: '+('restore previous website' if plan['action']=='rollback' else plan['summary'].replace('\n',' ')[:100]))
     sha=git('rev-parse','HEAD')
@@ -234,10 +297,7 @@ def publish(plan,dist):
         response.read()
     hook=os.getenv('RENDER_DEPLOY_HOOK','').strip()
     if hook:
-        if not hook.startswith('https://api.render.com/deploy/'):
-            raise ValueError('Unexpected deployment hook host')
-        with urllib.request.urlopen(urllib.request.Request(hook,data=b''),timeout=30) as response:
-            response.read()
+        trigger_backend_deploy()
     if plan['action']=='rollback':
         return
     # A push alone is not proof the website is running this version.
@@ -260,6 +320,9 @@ def publish(plan,dist):
 
 def main():
     command=sys.argv[1]
+    if command=='recover':
+        recover_deployment()
+        return
     path=Path(os.environ['RUNNER_TEMP'])/'autonomy-plan.json'
     if command=='prepare':
         prepare(path)
