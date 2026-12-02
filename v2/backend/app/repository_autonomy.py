@@ -37,7 +37,7 @@ class Plan(BaseModel):
 
 
 class Finish(BaseModel):
-    status: Literal['failed', 'unchanged', 'publishing', 'published', 'deployed', 'deployment_pending', 'rolled_back']
+    status: Literal['failed', 'unchanged', 'publishing', 'published', 'deployed', 'deployment_pending', 'rollback_publishing', 'rollback_pending', 'rolled_back']
     summary: str = Field(default='', max_length=600)
     commit_sha: str | None = Field(default=None, pattern=r'^[0-9a-f]{40}$')
 
@@ -68,6 +68,8 @@ def build_router(db, now, new_id):
     def rollback():
         with db() as c:
             c.execute('BEGIN IMMEDIATE')
+            if c.execute("SELECT 1 FROM repository_autonomy_runs WHERE status IN ('running','publishing','rollback_requested','rollback_publishing','rollback_pending')").fetchone():
+                raise HTTPException(409, '已有网站改动正在处理，请等待本次结束')
             row = c.execute("SELECT id FROM repository_autonomy_runs WHERE status IN ('published','deployed','deployment_pending') AND commit_sha IS NOT NULL ORDER BY created_at DESC LIMIT 1").fetchone()
             if not row:
                 raise HTTPException(409, '还没有可撤回的自主代码更新')
@@ -90,7 +92,7 @@ def build_router(db, now, new_id):
                 return {'action': 'wait', 'reason': '已暂停'}
             # Expired jobs cannot publish after a later job starts.
             c.execute("UPDATE repository_autonomy_runs SET status='failed',summary='上次执行超时，未自动重试',updated_at=? WHERE status='running' AND created_at<?", (stamp, (instant(stamp)-timedelta(hours=1)).isoformat()))
-            if c.execute("SELECT 1 FROM repository_autonomy_runs WHERE status IN ('running','publishing','published','deployment_pending')").fetchone():
+            if c.execute("SELECT 1 FROM repository_autonomy_runs WHERE status IN ('running','publishing','published','deployment_pending','rollback_publishing','rollback_pending')").fetchone():
                 return {'action': 'wait', 'reason': '正在改进中'}
             if settings_row['last_attempt_at'] and instant(settings_row['last_attempt_at']) > instant(stamp)-timedelta(hours=24):
                 return {'action': 'wait', 'reason': '一天最多一次'}
@@ -105,7 +107,7 @@ def build_router(db, now, new_id):
         with db() as c:
             row = c.execute('SELECT * FROM repository_autonomy_runs WHERE id=?', (run_id,)).fetchone()
             enabled = c.execute('SELECT enabled FROM repository_autonomy_settings WHERE id=1').fetchone()
-        allowed = bool(row and (row['status'] == 'rollback_requested' or
+        allowed = bool(row and (row['status'] in {'rollback_requested','rollback_publishing'} or
             (row['status'] in {'running','publishing'} and enabled and enabled[0] and instant(now())-instant(row['created_at']) < timedelta(hours=1))))
         return {'allowed': allowed}
 
@@ -154,7 +156,7 @@ def build_router(db, now, new_id):
             if not current:
                 raise HTTPException(404, '更新记录不存在')
             # Deployment callbacks may follow publication, but cannot resurrect old failures.
-            allowed = current['status'] in {'running','publishing','published','deployment_pending','rollback_requested'}
+            allowed = current['status'] in {'running','publishing','published','deployment_pending','rollback_requested','rollback_publishing','rollback_pending'}
             if not allowed:
                 raise HTTPException(409, '更新记录已结束')
             c.execute('UPDATE repository_autonomy_runs SET status=?,summary=?,commit_sha=COALESCE(?,commit_sha),updated_at=? WHERE id=?',

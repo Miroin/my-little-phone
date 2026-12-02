@@ -16,6 +16,7 @@ import {Avatar,AvatarEditor,readAvatars,hasAvatarChoice} from './chat/AvatarEdit
 import type {AvatarSubject} from './chat/AvatarEditor';
 import {createReplyPacer} from './chat/replyPacer';
 import {splitThought} from './chat/chatThoughts';
+import {useChatViewport} from './chat/useChatViewport';
 import {CompanionSpace,LifeClockPanel} from './companion/CompanionSpace';
 
 type Page='home'|'chat'|'calls'|'memories'|'journal'|'cinema'|'worldbook'|'profile'|'littlehome'|'music'|'schedule'|'gallery'|'settings'|'service'|'voice'|'companion'|'themes'|'migration'|'backup'|'surprises';
@@ -36,12 +37,7 @@ export function App(){
   const extractionStopRef=useRef(false);
   const recognitionRef=useRef<any>(null),callAudioRef=useRef<HTMLAudioElement|null>(null),resumeListeningRef=useRef(false);
   const messagesRef=useRef<HTMLDivElement|null>(null);
-  useEffect(()=>{
-    const viewport=window.visualViewport;
-    const resize=()=>document.documentElement.style.setProperty('--chat-viewport-height',(viewport?.height||window.innerHeight)+'px');
-    resize();viewport?.addEventListener('resize',resize);window.addEventListener('resize',resize);
-    return()=>{viewport?.removeEventListener('resize',resize);window.removeEventListener('resize',resize);document.documentElement.style.removeProperty('--chat-viewport-height');};
-  },[]);
+  useChatViewport();
   const localMusicInputRef=useRef<HTMLInputElement|null>(null);
   const localMusicUrlRef=useRef<string|null>(null);
   useEffect(()=>()=>{if(localMusicUrlRef.current)URL.revokeObjectURL(localMusicUrlRef.current);},[]);

@@ -21,6 +21,7 @@ class RecoveryTest(unittest.TestCase):
         self.remote = BASE
         self.backup_ok = True
         self.live = BASE
+        self.action = 'edit'
         self.events = []
 
     def git(self, *args):
@@ -47,7 +48,7 @@ class RecoveryTest(unittest.TestCase):
         elif '/health' in url:
             value = {'revision': self.live}
         else:
-            value = {'run': 'release-1'}
+            value = {'run': 'release-1', 'action': self.action}
         return io.BytesIO(json.dumps(value).encode())
 
     def run_recovery(self):
@@ -92,6 +93,18 @@ class RecoveryTest(unittest.TestCase):
 
     def test_wrong_live_version_cannot_be_marked_success(self):
         self.live = OLD
+        with self.assertRaises(TimeoutError): self.run_recovery()
+        self.assertFalse(hasattr(self, 'finished'))
+
+    def test_explicit_undo_deploys_while_autonomous_edits_paused(self):
+        self.state['enabled'] = False
+        self.state['runs'][0]['status'] = 'rollback_pending'
+        self.action = 'rollback'
+        self.run_recovery()
+        self.assertEqual(self.finished['status'], 'rolled_back')
+
+    def test_old_frontend_cannot_confirm_undo(self):
+        self.state['runs'][0]['status'] = 'rollback_pending'
         with self.assertRaises(TimeoutError): self.run_recovery()
         self.assertFalse(hasattr(self, 'finished'))
 

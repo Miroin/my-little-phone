@@ -162,11 +162,23 @@ def apply_plan(plan):
         raise ValueError('Source revision changed')
     if plan['action']=='rollback':
         target=plan['commit_sha']
-        if target!=plan['base_sha'] or not re.fullmatch('[0-9a-f]{40}',target):
-            raise ValueError('Later edits exist; refusing to undo them')
+        if not re.fullmatch('[0-9a-f]{40}',target):
+            raise ValueError('Invalid rollback revision')
+        git('merge-base','--is-ancestor',target,plan['base_sha'])
+        if len(git('rev-list','--parents','-n','1',target).split()) != 2:
+            raise ValueError('Only a single-parent autonomous change can be undone')
         if not git('log','-1','--format=%s',target).startswith('Shenyan: '):
             raise ValueError('Not an autonomous commit')
-        git('revert','--no-commit',target)
+        paths=git('diff-tree','--no-commit-id','--name-only','-r',target).splitlines()
+        if any(not (allowed(p) or p.startswith('v2-preview/')) for p in paths):
+            raise ValueError('Rollback target includes protected files')
+        sources=[p for p in paths if allowed(p)]
+        if not sources:
+            raise ValueError('No application source to undo')
+        # Reverse only this change; retain later edits and rebuild current assets.
+        patch=subprocess.check_output(['git','diff','--binary',target+'^',target,'--',*sources],cwd=ROOT)
+        subprocess.run(['git','apply','--reverse','--3way'],input=patch,cwd=ROOT,
+                       check=True,capture_output=True)
     else:
         apply_edits(plan['edits'],plan['selected'])
 
@@ -189,8 +201,9 @@ def recover_deployment():
     """Retry a verified published release, never generate or execute application code."""
     state = api('/api/companion/repository')
     pending = next((r for r in state['runs'] if r['status'] in
-                    {'published', 'deployment_pending', 'publishing'} and r.get('commit_sha')), None)
-    if not pending or not state['enabled']:
+                    {'published', 'deployment_pending', 'publishing', 'rollback_publishing', 'rollback_pending'} and r.get('commit_sha')), None)
+    undo = bool(pending and pending['status'].startswith('rollback_'))
+    if not pending or (not state['enabled'] and not undo):
         print('No active pending deployment.')
         return
     base = git('rev-parse', 'HEAD')
@@ -210,7 +223,7 @@ def recover_deployment():
         backup()
         fresh = api('/api/companion/repository')
         current = next((r for r in fresh['runs'] if r['id'] == pending['id']), None)
-        if not fresh['enabled'] or not current or current['status'] != pending['status']:
+        if (not fresh['enabled'] and not undo) or not current or current['status'] != pending['status']:
             raise ValueError('Deployment paused or changed before recovery')
         git('fetch', 'origin', 'main', 'next-development')
         if any(git('rev-parse', 'origin/'+branch) != base for branch in ['main', 'next-development']):
@@ -225,13 +238,13 @@ def recover_deployment():
                 page = json.load(response)
         except Exception:
             health, page = {}, {}
-        if health.get('revision') == base and page.get('run') == pending['id']:
+        if health.get('revision') == base and page.get('run') == pending['id'] and page.get('action','edit') == ('rollback' if undo else 'edit'):
             fresh = api('/api/companion/repository')
             current = next((r for r in fresh['runs'] if r['id'] == pending['id']), None)
-            if not current or current['status'] not in {'published', 'deployment_pending', 'publishing'}:
+            if not current or current['status'] != pending['status']:
                 raise ValueError('Release record changed during deployment')
             summary = pending['summary'].split('；代码已推送，尚未确认')[0]
-            finish({'run_id': pending['id']}, 'deployed', summary, previous)
+            finish({'run_id': pending['id']}, 'rolled_back' if undo else 'deployed', summary, previous)
             backup()
             print('Verified backend revision '+base+' and matching frontend release; backup saved.')
             return
@@ -248,7 +261,7 @@ def publish(plan,dist):
     if not api('/api/companion/repository/'+plan['run_id']+'/publish-check')['allowed']:
         raise ValueError('Autonomous editing was paused')
     apply_plan(plan)
-    if plan['action']=='edit':
+    if plan['action'] in {'edit','rollback'}:
         for path in dist.rglob('*'):
             if path.is_symlink():
                 raise ValueError('Unexpected symlink in verified build')
@@ -262,14 +275,14 @@ def publish(plan,dist):
                 shutil.copyfile(path,dest)
         if not (dist/'index.html').is_file():
             raise ValueError('Missing verified frontend build')
-        (ROOT/'v2-preview'/'revision.json').write_text(json.dumps({'run':plan['run_id']}),encoding='utf-8')
+        (ROOT/'v2-preview'/'revision.json').write_text(json.dumps({'run':plan['run_id'],'action':plan['action']}),encoding='utf-8')
     git('config','user.name','Shenyan')
     git('config','user.email','shenyan@my-little-phone.invalid')
     git('add','v2/frontend/src','v2/backend/app','v2-preview')
     git('commit','-m','Shenyan: '+('restore previous website' if plan['action']=='rollback' else plan['summary'].replace('\n',' ')[:100]))
     sha=git('rev-parse','HEAD')
-    if plan['action']=='edit':
-        finish(plan,'publishing',plan['summary'],sha)
+    summary='已撤销最近一次网站改动；聊天、思绪和存档保留。' if plan['action']=='rollback' else plan['summary']
+    finish(plan,'rollback_publishing' if plan['action']=='rollback' else 'publishing',summary,sha)
     backup()
     # Recheck pause immediately before publication. No force-push; both branches move atomically.
     if not api('/api/companion/repository/'+plan['run_id']+'/publish-check')['allowed']:
@@ -279,8 +292,7 @@ def publish(plan,dist):
     environment.update(GIT_CONFIG_COUNT='1',GIT_CONFIG_KEY_0='http.https://github.com/.extraheader',
         GIT_CONFIG_VALUE_0='AUTHORIZATION: basic '+base64.b64encode(('x-access-token:'+token).encode()).decode())
     git('push','--atomic','origin','HEAD:main','HEAD:next-development',env=environment)
-    finish(plan,'rolled_back' if plan['action']=='rollback' else 'published',
-        '已撤回最近的自主代码修改，聊天和存档没有回退。' if plan['action']=='rollback' else plan['summary'],sha)
+    finish(plan,'rollback_pending' if plan['action']=='rollback' else 'published',summary,sha)
     # Persist the published record before an ephemeral Render restart.
     backup()
     # GITHUB_TOKEN pushes do not trigger another Actions run. Attach the result
@@ -298,8 +310,6 @@ def publish(plan,dist):
     hook=os.getenv('RENDER_DEPLOY_HOOK','').strip()
     if hook:
         trigger_backend_deploy()
-    if plan['action']=='rollback':
-        return
     # A push alone is not proof the website is running this version.
     for _ in range(24):
         try:
@@ -307,14 +317,14 @@ def publish(plan,dist):
                 health=json.load(response)
             with urllib.request.urlopen('https://miroin.github.io/my-little-phone/v2-preview/revision.json?t='+sha,timeout=20) as response:
                 page=json.load(response)
-            if health.get('revision')==sha and page.get('run')==plan['run_id']:
-                finish(plan,'deployed',plan['summary'],sha)
+            if health.get('revision')==sha and page.get('run')==plan['run_id'] and page.get('action')==plan['action']:
+                finish(plan,'rolled_back' if plan['action']=='rollback' else 'deployed',summary,sha)
                 backup()
                 return
         except Exception:
             pass
         time.sleep(15)
-    finish(plan,'deployment_pending',plan['summary']+'；代码已推送，尚未确认前后端均部署到这一版。',sha)
+    finish(plan,'rollback_pending' if plan['action']=='rollback' else 'deployment_pending',summary+'；代码已推送，尚未确认前后端均部署到这一版。',sha)
     backup()
 
 
@@ -334,12 +344,12 @@ def main():
         publish(plan,Path(os.environ['RUNNER_TEMP'])/'verified-dist')
     elif command=='failed' and plan.get('run_id'):
         current=next((r for r in api('/api/companion/repository')['runs'] if r['id']==plan['run_id']),None)
-        if current and current['status'] in {'published','deployment_pending'}:
-            finish(plan,'deployment_pending','代码已经推送，但部署验证未完成；请查看发布任务。',current['commit_sha'])
-        elif current and current['status']=='publishing':
+        if current and current['status'] in {'published','deployment_pending','rollback_pending'}:
+            finish(plan,'rollback_pending' if plan['action']=='rollback' else 'deployment_pending','代码已经推送，但部署验证未完成；请查看发布任务。',current['commit_sha'])
+        elif current and current['status'] in {'publishing','rollback_publishing'}:
             git('fetch','origin','main')
             if git('rev-parse','origin/main')==current['commit_sha']:
-                finish(plan,'deployment_pending','代码已经推送，但后续部署未确认。',current['commit_sha'])
+                finish(plan,'rollback_pending' if plan['action']=='rollback' else 'deployment_pending','代码已经推送，但后续部署未确认。',current['commit_sha'])
             else:
                 finish(plan,'failed','发布前检查未通过，现有网站没有改变。')
         elif current and current['status'] not in {'failed','rolled_back'}:

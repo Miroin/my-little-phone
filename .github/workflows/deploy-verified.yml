@@ -1,0 +1,27 @@
+name: 部署已验收的网站版本
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+  checks: read
+concurrency:
+  group: shenyan-autonomous-website
+  cancel-in-progress: false
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+      - name: 验证部署保护条件
+        run: python .github/scripts/test_verified_deploy.py
+      - name: 核对三项验收、备份并部署，确认实际版本
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BACKEND_URL: ${{ secrets.BACKEND_BASE_URL }}
+          SCHEDULER_TOKEN: ${{ secrets.SCHEDULER_TOKEN }}
+          RENDER_DEPLOY_HOOK: ${{ secrets.RENDER_DEPLOY_HOOK }}
+        run: python .github/scripts/deploy_verified.py

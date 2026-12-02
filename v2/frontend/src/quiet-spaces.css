@@ -107,4 +107,8 @@
 .save-feedback{font-size:12px;line-height:1.7;color:var(--quiet-accent);min-height:20px}.save-feedback:empty{display:none}
 @media(max-height:600px){.draft-status{font-size:9px;padding-top:0;padding-bottom:0}.mini-listening{padding-top:0;padding-bottom:0}.message-more{min-height:28px}}
 
-.phone-shell.page-chat{height:var(--chat-viewport-height,100dvh);min-height:0;max-height:var(--chat-viewport-height,100dvh)}
+.phone-shell.page-chat{position:fixed;top:var(--chat-viewport-top,0px);left:50%;transform:translateX(-50%);margin:0;height:var(--chat-viewport-height,100dvh);min-height:0;max-height:var(--chat-viewport-height,100dvh)}
+.page-chat .chat-feedback{max-height:20%;overflow:auto;overflow-wrap:anywhere}
+.page-chat .correspondence>form{position:relative;z-index:2;min-width:0}
+.phone-shell.page-chat .correspondence>form>button{min-width:0}
+.page-chat .correspondence>form textarea{max-height:min(124px,calc(var(--chat-viewport-height,100dvh) * .24))}

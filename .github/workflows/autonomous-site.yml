@@ -23,7 +23,9 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: 验证部署恢复的暂停、备份与版本检查
-        run: python .github/scripts/test_deployment_recovery.py
+        run: |
+          python .github/scripts/test_deployment_recovery.py
+          python .github/scripts/test_source_rollback.py
       - name: 补齐已发布版本的部署，不生成新修改
         env:
           BACKEND_URL: ${{ secrets.BACKEND_BASE_URL }}

@@ -6,6 +6,11 @@ assert.deepEqual(splitThought('我在。\n[[心绪]]想陪她。[[/心绪]]'),{d
 assert.deepEqual(splitThought('[[voice]] 我在。\n【思绪】想陪她。'),{dialogue:'我在。',thought:'想陪她。'});
 assert.equal(splitThought('我在。[[心').dialogue,'我在。');
 assert.equal(splitThought('普通历史对话').thought,'');
+for(const closing of ['[[/心绪]]','[[/思绪]]']){
+  for(let length=1;length<closing.length;length++){
+    assert.equal(splitThought('我在。[[心绪]]想陪她。'+closing.slice(0,length)).thought,'想陪她。');
+  }
+}
 const output=[],controller=new AbortController();
 const paced=createReplyPacer(text=>output.push(text),controller.signal,{initial:70,tick:10});
 paced.append('你好');

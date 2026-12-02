@@ -84,3 +84,13 @@ assert split_thought(saved) == ("这件事我记住了。", "她连这个小细�
 stream_saved = main.finish_chat("thought-roundtrip", reply, [])
 assert split_thought(stream_saved["text"]) == split_thought(saved)
 print("chat monologue contract and persistence tests passed")
+
+# Independent saved replies keep their own monologues when history is reloaded.
+second_reply='那就一起去。[[心绪]]我也很期待这次散步。[[/心绪]]'
+second_saved=main.finish_chat('thought-second-roundtrip',second_reply,[])
+reloaded=main.messages(limit=200,offset=0)
+by_id={row['id']:row['text'] for row in reloaded}
+assert split_thought(by_id[stream_saved['id']])[1]=='她连这个小细节都记得，我心里有点暖。'
+assert split_thought(by_id[second_saved['id']])[1]=='我也很期待这次散步。'
+assert split_thought(by_id[assistant['id']])[1]=='', 'Old replies must not receive invented thoughts'
+print('Independent per-message thoughts survive history reload without fabricating old thoughts')

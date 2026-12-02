@@ -23,6 +23,7 @@ assert start['action']=='edit'
 run=start['run_id']
 assert client.post('/api/companion/repository/start',json={'base_sha':'a'*40},headers=headers).json()['action']=='wait'
 assert client.get(f'/api/companion/repository/{run}/publish-check',headers=headers).json()['allowed']
+assert client.post('/api/companion/repository/rollback',json={}).status_code==409
 
 calls=[]
 class FakeResponse:
@@ -52,6 +53,10 @@ assert client.post('/api/companion/repository/rollback',json={}).status_code==20
 rollback=client.post('/api/companion/repository/start',json={'base_sha':'b'*40},headers=headers).json()
 assert rollback['action']=='rollback' and rollback['commit_sha']=='b'*40
 assert client.get(f'/api/companion/repository/{run}/publish-check',headers=headers).json()['allowed']
+assert client.post(f'/api/companion/repository/{run}/finish',headers=headers,json={'status':'rollback_publishing','commit_sha':'c'*40}).status_code==200
+assert client.get(f'/api/companion/repository/{run}/publish-check',headers=headers).json()['allowed']
+assert client.post(f'/api/companion/repository/{run}/finish',headers=headers,json={'status':'rollback_pending','commit_sha':'c'*40}).status_code==200
+assert client.post('/api/companion/repository/start',json={'base_sha':'c'*40},headers=headers).json()['action']=='wait'
 assert client.post(f'/api/companion/repository/{run}/finish',headers=headers,json={'status':'rolled_back','commit_sha':'c'*40}).status_code==200
 
 spec=importlib.util.spec_from_file_location('autonomous_site',Path(__file__).resolve().parents[2]/'.github/scripts/autonomous_site.py')
