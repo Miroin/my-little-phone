@@ -58,12 +58,17 @@ export async function loadMessages(limit=100,offset=0):Promise<Message[]> {
     const marked=message.speaker==='assistant'&&/^\s*(?:\[voice\]|\[\[voice\]\]|【voice】)/i.test(message.text);
     if(!marked)return message;
     const clean=message.text.replace(/^\s*(?:\[voice\]|\[\[voice\]\]|【voice】)\s*/i,'');
-    try{const audio=await synthesizeVoice(message.id);return {...message,kind:'voice' as const,text:audio.transcript,audioUrl:audio.audioUrl,durationMs:audio.duration_ms,voiceStatus:'ready' as const};}
+    try{const audio=await synthesizeVoice(message.id);return {...message,kind:'voice' as const,text:clean,audioUrl:audio.audioUrl,durationMs:audio.duration_ms,voiceStatus:'ready' as const};}
     catch{return {...message,text:clean,voiceStatus:'failed' as const};}
   }));
 }
 
 type VoiceResult={audioUrl:string;duration_ms:number;transcript:string};
+export async function loadMessageThought(messageId:string):Promise<{thought:string;generated:boolean}>{
+  const response=await apiFetch(`${API_BASE}/api/messages/${encodeURIComponent(messageId)}/thought`,{method:'POST'});
+  if(!response.ok)throw new Error((await response.json().catch(()=>null))?.detail||'思绪暂时没生成出来，请重试');
+  return response.json();
+}
 const voiceJobs=new Map<string,Promise<VoiceResult>>();
 export function synthesizeVoice(messageId:string,retry=false):Promise<VoiceResult>{
   const key=`${messageId}:${retry?'retry':'normal'}`,running=voiceJobs.get(key);if(running)return running;

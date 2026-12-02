@@ -3,6 +3,7 @@ export type MessageKind = 'text' | 'voice' | 'call_event';
 
 export interface Message {
   id: string;
+  uiId?: string;
   speaker: Speaker;
   kind: MessageKind;
   text: string;

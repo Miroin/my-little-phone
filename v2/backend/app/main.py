@@ -23,7 +23,7 @@ from .chat_import import build_router as build_chat_import_router, install_schem
 from .backup import build_router as build_backup_router
 from .memory_extract import build_router as build_memory_extract_router, install_extraction_schema, parse_candidate_payload
 from .persona import build_system_prompt, detect_scene
-from .chat_thoughts import THOUGHT_PROMPT
+from .chat_thoughts import THOUGHT_PROMPT, split_thought, complete_thought, generate_thought
 from .companion_life import install_life_clock, advance_morning, record_life_event, build_router as build_life_clock_router
 from .site_surprises import install_site_schema, build_router as build_site_router
 from .repository_autonomy import install_repository_schema, build_router as build_repository_router
@@ -971,6 +971,14 @@ async def chat_stream(body: ChatRequest, request: Request) -> StreamingResponse:
                             yield sse("delta", {"text": chunk})
             if not answer.strip():
                 raise RuntimeError("empty_model_response")
+            complete_answer = await complete_thought(answer, payload['messages'])
+            if await request.is_disconnected():
+                return
+            if complete_answer.startswith(answer):
+                extra = complete_answer[len(answer):]
+                if extra:
+                    yield sse('delta', {'text':extra})
+            answer = complete_answer
             assistant = finish_chat(run_id, answer, selected)
             completed = True
             yield sse("done", {"assistant": assistant, "scene": detect_scene(user["text"]).name})
@@ -1021,9 +1029,33 @@ async def chat(body: ChatRequest) -> dict:
     if response.is_error:
         raise HTTPException(status_code=502, detail="模型服务暂时不可用")
     answer = response.json()["choices"][0]["message"]["content"].strip()
+    answer = await complete_thought(answer, payload['messages'])
     assistant = {"id": new_id(), "speaker": "assistant", "kind": "text", "text": answer, "createdAt": now(), "callId": None}
     with db() as connection:
         connection.execute("INSERT INTO messages VALUES(?,?,?,?,?,?)", (assistant["id"], assistant["speaker"], assistant["kind"], assistant["text"], assistant["createdAt"], None))
         for rank, (row, score) in enumerate(selected, start=1):
             connection.execute("INSERT INTO memory_usage VALUES(?,?,?,?,?)", (assistant["id"], row["id"], rank, score, now()))
     return {"user": user, "assistant": assistant, "memoryIds": [row["id"] for row, _ in selected], "scene": scene.name}
+
+
+@app.post('/api/messages/{message_id}/thought')
+async def message_thought(message_id: str) -> dict:
+    with db() as connection:
+        row = connection.execute('SELECT rowid AS sequence,* FROM messages WHERE id=?', (message_id,)).fetchone()
+        if not row or row['speaker'] != 'assistant' or row['kind'] == 'call_event':
+            raise HTTPException(404, '这不是一条可查看思绪的回复')
+        dialogue, thought = split_thought(row['text'])
+        if thought:
+            return {'thought':thought, 'generated':False}
+        recent = list(connection.execute(
+            'SELECT speaker,text FROM messages WHERE created_at<? OR (created_at=? AND rowid<?) ORDER BY created_at DESC,rowid DESC LIMIT 24',
+            (row['created_at'], row['created_at'], row['sequence'])))[::-1]
+    # Use only context preceding this reply; later conversations cannot leak into its mood.
+    context = [{'role':'system','content':build_system_prompt(detect_scene(dialogue), [])+THOUGHT_PROMPT},
+               *[{'role':item['speaker'], 'content':split_thought(item['text'])[0]} for item in recent]]
+    try:
+        thought = await generate_thought(context, dialogue)
+    except Exception as exc:
+        raise HTTPException(502, '思绪暂时没生成出来，点重试即可，不用保存消息。') from exc
+    # Viewing is not a save operation and does not rewrite old conversations.
+    return {'thought':thought, 'generated':True}

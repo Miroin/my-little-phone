@@ -22,7 +22,7 @@ import {CompanionSpace,LifeClockPanel} from './companion/CompanionSpace';
 type Page='home'|'chat'|'calls'|'memories'|'journal'|'cinema'|'worldbook'|'profile'|'littlehome'|'music'|'schedule'|'gallery'|'settings'|'service'|'voice'|'companion'|'themes'|'migration'|'backup'|'surprises';
 const pageTitle:Record<Page,string>={surprises:'沈砚的工作室',home:'Starlight Home',chat:'沈砚',calls:'语音通话',memories:'我们的记忆',journal:'私人日记',cinema:'私人影院',worldbook:'世界书',profile:'角色资料',littlehome:'我们的小家',music:'一起听歌',schedule:'我们的日历',gallery:'回忆相册',settings:'设计工作台',service:'服务连接',voice:'声音实验室',companion:'主动陪伴',themes:'主题管理',migration:'历史聊天迁移',backup:'备份与恢复'};
 const initialPage=():Page=>{const requested=new URLSearchParams(location.search).get('open') as Page|null;return requested&&requested in pageTitle?requested:'home';};
-const mergeMessages=(current:Message[],incoming:Message[])=>Array.from(new Map([...current,...incoming].map(item=>[item.id,item])).values()).sort((a,b)=>a.createdAt.localeCompare(b.createdAt)||a.id.localeCompare(b.id));
+const mergeMessages=(current:Message[],incoming:Message[])=>{const previous=new Map(current.map(item=>[item.id,item]));return Array.from(new Map([...current,...incoming.map(item=>({...item,uiId:previous.get(item.id)?.uiId||item.uiId}))].map(item=>[item.id,item])).values()).sort((a,b)=>a.createdAt.localeCompare(b.createdAt)||a.id.localeCompare(b.id));};
 
 export function App(){
   const [avatars,setAvatars]=useState(readAvatars),[avatarEditor,setAvatarEditor]=useState<AvatarSubject|null>(null);
@@ -101,7 +101,7 @@ export function App(){
         onDone:data=>{completed=data.assistant;},
       });
       if(!completed)throw new Error('回复中断了，可以重试。');
-      const assistant=completed as Message;
+      const assistant={...completed,uiId:tempId} as Message;
       await pacer.finish(assistant.text);
       setMessages(current=>[...current.filter(item=>item.id!==tempId&&item.id!==assistant.id),assistant]);
       if(/^\s*(?:\[voice\]|\[\[voice\]\]|【voice】)/i.test(assistant.text)){
