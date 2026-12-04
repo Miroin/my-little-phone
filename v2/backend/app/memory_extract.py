@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from .model_provider import model_key, model_url, model_name
+
 import hashlib
 import json
 import os
@@ -8,6 +10,7 @@ import sqlite3
 from typing import Callable
 
 import httpx
+from .identity_store import assert_source
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel
 
@@ -110,16 +113,16 @@ def parse_candidate_payload(text: str) -> list[dict]:
 
 
 def extraction_prompt(title: str, messages: list[sqlite3.Row]) -> str:
-    transcript = "\n".join(f"{'陈钰' if row['speaker']=='user' else '沈砚'}：{row['text']}" for row in messages)
+    transcript = "\n".join(f"{'用户' if row['speaker']=='user' else '陪伴对象'}：{row['text']}" for row in messages)
     return f"""从真实聊天中提取值得长期保留的记忆候选。不要总结整段对话，不要编造，不要把普通寒暄当记忆。
 
 分类只能使用：
 - relationship：双方如何相处、稳定关系默契
-- user：陈钰明确表达的长期偏好、习惯或边界
+- user：用户明确表达的长期偏好、习惯或边界
 - event：真实发生的共同经历
 - feeling：一次经历留下的自然感受，不是固定台词
 - plan：尚未完成或需要追踪的约定
-- sample：能代表沈砚在特定场景如何回应的真实对话样本
+- sample：能代表陪伴对象在特定场景如何回应的真实对话样本
 
 返回严格 JSON：{{"candidates":[{{"layer":"event","summary":"简洁事实","evidence":"原文证据","confidence":0.8}}]}}
 找不到值得保留的内容就返回 {{"candidates":[]}}。
@@ -135,6 +138,7 @@ def build_router(db_factory: Callable[[], sqlite3.Connection], now: Callable[[],
     @router.post("/{batch_id}/extraction-jobs", status_code=201)
     def create_extraction_job(batch_id: str) -> dict:
         with db_factory() as connection:
+            assert_source(connection, "batch", batch_id)
             install_extraction_schema(connection)
             if not connection.execute("SELECT 1 FROM import_batches WHERE id=? AND status='previewed'", (batch_id,)).fetchone():
                 raise HTTPException(status_code=404, detail="没有找到已读取完成的历史聊天")
@@ -172,6 +176,7 @@ def build_router(db_factory: Callable[[], sqlite3.Connection], now: Callable[[],
             raise HTTPException(status_code=400, detail="不支持的任务操作")
         target = "paused" if body.action == "pause" else "ready"
         with db_factory() as connection:
+            assert_source(connection, "batch", batch_id)
             install_extraction_schema(connection)
             cursor = connection.execute(
                 "UPDATE extraction_jobs SET status=?,last_error=NULL,updated_at=? WHERE id=? AND batch_id=? AND status!='complete'",
@@ -194,10 +199,11 @@ def build_router(db_factory: Callable[[], sqlite3.Connection], now: Callable[[],
 
     @router.post("/{batch_id}/deepseek-candidates")
     async def extract_candidates(batch_id: str, max_conversations: int = Query(default=3, ge=1, le=10), job_id: str | None = None) -> dict:
-        api_key = os.getenv("DEEPSEEK_API_KEY")
+        api_key = model_key()
         if not api_key:
             raise HTTPException(status_code=503, detail="服务端尚未配置 DeepSeek API Key")
         with db_factory() as connection:
+            assert_source(connection, "batch", batch_id)
             install_extraction_schema(connection)
             populate_extraction_chunks(connection, batch_id, now())
             if job_id:
@@ -214,6 +220,7 @@ def build_router(db_factory: Callable[[], sqlite3.Connection], now: Callable[[],
             result = {"processed": 0, "created": 0, "complete": True}
             if job_id:
                 with db_factory() as connection:
+                    assert_source(connection, "batch", batch_id)
                     _, failed_total = extraction_queue_counts(connection, batch_id)
                     final_status = "needs_retry" if failed_total else "complete"
                     connection.execute("UPDATE extraction_jobs SET status=?,updated_at=? WHERE id=?", (final_status, now(), job_id))
@@ -228,10 +235,12 @@ def build_router(db_factory: Callable[[], sqlite3.Connection], now: Callable[[],
             for conversation in conversations:
                 if job_id:
                     with db_factory() as connection:
+                        assert_source(connection, "batch", batch_id)
                         current_status = connection.execute("SELECT status FROM extraction_jobs WHERE id=?", (job_id,)).fetchone()
                     if not current_status or current_status["status"] == "paused":
                         break
                 with db_factory() as connection:
+                    assert_source(connection, "batch", batch_id)
                     messages = connection.execute(
                         """SELECT * FROM imported_messages WHERE conversation_id=? AND ordinal BETWEEN ? AND ?
                         ORDER BY ordinal""",
@@ -239,10 +248,10 @@ def build_router(db_factory: Callable[[], sqlite3.Connection], now: Callable[[],
                     ).fetchall()
                 try:
                     response = await client.post(
-                        os.getenv("DEEPSEEK_API_URL", "https://api.deepseek.com/chat/completions"),
+                        model_url(),
                         headers={"Authorization": f"Bearer {api_key}"},
                         json={
-                            "model": os.getenv("DEEPSEEK_MODEL", "deepseek-chat"),
+                            "model": model_name(),
                             "messages": [{"role": "user", "content": extraction_prompt(conversation["title"], messages)}],
                             "temperature": 0.15,
                             "response_format": {"type": "json_object"},
@@ -252,6 +261,7 @@ def build_router(db_factory: Callable[[], sqlite3.Connection], now: Callable[[],
                     response.raise_for_status()
                     items = parse_candidate_payload(response.json()["choices"][0]["message"]["content"])
                     with db_factory() as connection:
+                        assert_source(connection, "batch", batch_id)
                         first_message = messages[0]["id"] if messages else ""
                         for item in items:
                             digest = hashlib.sha256(f"{item['layer']}\n{item['summary']}".encode("utf-8")).hexdigest()
@@ -283,6 +293,7 @@ def build_router(db_factory: Callable[[], sqlite3.Connection], now: Callable[[],
                     label = f"{conversation['title']}（第 {conversation['chunk_index'] + 1} 段）"
                     errors.append(label)
                     with db_factory() as connection:
+                        assert_source(connection, "batch", batch_id)
                         connection.execute(
                             """UPDATE extraction_chunks SET status='failed',attempts=attempts+1,last_error=?,updated_at=?
                             WHERE conversation_id=? AND chunk_index=?""",
@@ -296,6 +307,7 @@ def build_router(db_factory: Callable[[], sqlite3.Connection], now: Callable[[],
         result = {"processed": processed, "created": created, "failed": len(errors), "failedTitles": errors, "complete": complete}
         if job_id:
             with db_factory() as connection:
+                assert_source(connection, "batch", batch_id)
                 remaining, failed_total = extraction_queue_counts(connection, batch_id)
                 status = ("needs_retry" if failed_total else "complete") if remaining == 0 else "ready"
                 connection.execute(

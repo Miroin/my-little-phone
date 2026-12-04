@@ -14,7 +14,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
-      - name: 沈砚自主制作小惊喜（服务端限制每天最多一次）
+      - name: 陪伴对象自主制作小惊喜（服务端限制每天最多一次）
         env:
           BACKEND_URL: ${{ secrets.BACKEND_BASE_URL }}
           SCHEDULER_TOKEN: ${{ secrets.SCHEDULER_TOKEN }}
@@ -28,7 +28,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
-      - name: 让沈砚判断是否主动联系
+      - name: 让陪伴对象判断是否主动联系
         env:
           BACKEND_URL: ${{ secrets.BACKEND_BASE_URL }}
           SCHEDULER_TOKEN: ${{ secrets.SCHEDULER_TOKEN }}

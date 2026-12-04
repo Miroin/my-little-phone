@@ -91,7 +91,7 @@ def build_router(db_factory: Callable[[], sqlite3.Connection], now: Callable[[],
                     raise HTTPException(status_code=409, detail="上次语音生成失败，需要手动重试")
             message = connection.execute("SELECT * FROM messages WHERE id=? AND speaker='assistant'", (message_id,)).fetchone()
             if not message:
-                raise HTTPException(status_code=404, detail="没有找到沈砚的这条消息")
+                raise HTTPException(status_code=404, detail="没有找到陪伴对象的这条消息")
             marked, transcript = voice_text(message["text"])
             if not marked and not message["call_id"]:
                 raise HTTPException(status_code=409, detail="这条回复没有选择发送语音")

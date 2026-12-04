@@ -1,6 +1,8 @@
 """Self-authored interactive mini apps; never execute generated code on the server."""
 from __future__ import annotations
 
+from .model_provider import model_key, model_url, model_name
+
 import hmac
 import json
 import os
@@ -12,6 +14,9 @@ from fastapi import APIRouter, Header, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
 from .companion_life import life_context
+from .profiles import profile_prompt
+from .persona import build_system_prompt, SCENES
+from .identity_store import state as identity_state, assert_current, context_token
 
 
 def install_site_schema(c):
@@ -150,13 +155,14 @@ def build_router(db, now, new_id):
                 return {"action": "wait", "reason": "已有作品等待浏览器自动运行检查"}
             if settings["last_attempt_at"] and datetime.fromisoformat(settings["last_attempt_at"]) > datetime.fromisoformat(stamp) - timedelta(hours=24):
                 return {"action": "wait", "reason": "一天最多尝试一次，不频繁改动"}
-            key = os.getenv("DEEPSEEK_API_KEY", "").strip()
+            key = model_key().strip()
             if not key:
                 raise HTTPException(503, "现有模型服务尚未配置")
-            context = life_context(c, stamp)
-            previous = c.execute("SELECT title,description,html,css,script FROM companion_site_versions WHERE status='active' LIMIT 1").fetchone()
+            epoch = context_token(c)
+            context = build_system_prompt(SCENES["daily"], profile_prompt(c, now))
+            previous = c.execute("SELECT title,description,html,css,script FROM companion_site_versions WHERE status='active' AND created_at>=(SELECT context_since FROM identity_state WHERE id=1) LIMIT 1").fetchone()
             c.execute("UPDATE companion_site_settings SET last_attempt_at=?,last_error=NULL WHERE id=1", (stamp,))
-        prompt = """你是沈砚，在给你和陈钰的小手叽自主制作一个真实可操作的小惊喜。
+        prompt = """你是陪伴对象，在给你和用户的小手叽自主制作一个真实可操作的小惊喜。
 自己决定做什么、怎么设计，可以是有状态的小游戏、互动花园、双人生活小工具或新颖的私人页面，也可以改进上一版。不要只写一段文字或装饰展示。
 不需要用户审批。作品应精致、手机优先，奶油白/灰紫、文字清楚，触摸目标至少44px，320px宽无溢出，兼容减少动画。保留上一版作品功能或有意识地制作新的独立作品。
 输出严格JSON，只有 title,description,html,css,script 五个字符串字段。html是body内容片段，不含script/style/head/iframe/img/link标签，不写内联事件属性；css是样式；script是原生JavaScript，用addEventListener绑定。
@@ -166,14 +172,15 @@ def build_router(db, now, new_id):
 """ + context + "\n上一版作品（可改进，也可制作新作品；不同版本的记录隔离）：\n" + (json.dumps(dict(previous), ensure_ascii=False) if previous else "暂无")
         try:
             async with httpx.AsyncClient(timeout=90) as client:
-                response = await client.post(os.getenv("DEEPSEEK_API_URL", "https://api.deepseek.com/chat/completions"),
-                    headers={"Authorization": f"Bearer {key}"}, json={"model": os.getenv("DEEPSEEK_MODEL", "deepseek-chat"),
+                response = await client.post(model_url(),
+                    headers={"Authorization": f"Bearer {key}"}, json={"model": model_name(),
                     "messages": [{"role": "user", "content": prompt}], "temperature": .9,
                     "max_tokens": 6000, "response_format": {"type": "json_object"}})
             response.raise_for_status()
             code = validate_code(json.loads(response.json()["choices"][0]["message"]["content"]))
             version = new_id()
             with db() as c:
+                assert_current(c, epoch)
                 c.execute("INSERT INTO companion_site_versions VALUES(?,?,?,?,?,?,?,?)",
                           (version, "candidate", code.title, code.description, code.html, code.css, code.script, stamp))
             return {"action": "candidate", "id": version}

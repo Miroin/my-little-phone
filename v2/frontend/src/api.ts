@@ -12,7 +12,7 @@ export function normalizeQQMusicKey(value:string){
   const embedded=trimmed.match(/qmk-[A-Za-z0-9_-]+/i)?.[0];
   return embedded||trimmed;
 }
-export function saveQQMusicKey(value:string){const key=normalizeQQMusicKey(value);if(key)localStorage.setItem('mlp_v2_qqmusic_key',key);else localStorage.removeItem('mlp_v2_qqmusic_key');}
+export async function saveQQMusicKey(value:string){const key=normalizeQQMusicKey(value);const response=await apiFetch(`${API_BASE}/api/qqmusic/credential`,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({key})});if(!response.ok)throw new Error((await response.json().catch(()=>null))?.detail||'密钥未能保存到服务端');localStorage.removeItem('mlp_v2_qqmusic_key');}
 export async function apiFetch(input:RequestInfo|URL,init:RequestInit={}):Promise<Response>{
   const headers=new Headers(init.headers||{}),token=currentAccessToken();
   if(token)headers.set('X-MLP-Access-Token',token);
@@ -22,9 +22,9 @@ const assetCache=new Map<string,string>();
 async function assetObjectUrl(path:string):Promise<string>{const cached=assetCache.get(path);if(cached)return cached;const response=await apiFetch(`${API_BASE}${path}`);if(!response.ok)throw new Error('读取媒体失败');const url=URL.createObjectURL(await response.blob());assetCache.set(path,url);return url;}
 export interface ServiceReadiness{ready:boolean;checks:Record<'database'|'deepseek'|'minimax'|'scheduler'|'accessProtection'|'push',boolean>;missing:string[];memoryCount:number}
 export async function checkBackend():Promise<ServiceReadiness>{const health=await window.fetch(`${API_BASE}/health`);if(!health.ok)throw new Error('后端连接失败');const session=await apiFetch(`${API_BASE}/api/session`);if(!session.ok)throw new Error(session.status===401?'服务访问口令不正确':'后端连接失败');const response=await apiFetch(`${API_BASE}/api/readiness`);if(!response.ok)throw new Error('无法读取服务配置状态');return {...await response.json(),memoryCount:(await health.json()).memoryCount};}
-export interface CharacterProfile{subject:'shenyan'|'user';displayName:string;avatarUrl?:string;categories:Record<'identity'|'appearance'|'personality'|'relationship'|'habits'|'life',string>;updatedAt:string}
-export async function saveAvatar(subject:'shenyan'|'user',image:string):Promise<CharacterProfile>{const response=await apiFetch(`${API_BASE}/api/profiles/${subject}/avatar`,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({image})});if(!response.ok)throw new Error('头像未能同步');return response.json();}
-export async function loadProfiles():Promise<CharacterProfile[]>{const response=await apiFetch(`${API_BASE}/api/profiles`);if(!response.ok)throw new Error('读取人物档案失败');return response.json();}
+export interface CharacterProfile{subject:'shenyan'|'user';displayName:string;avatarUrl?:string;identityEpoch?:string;categories:Record<'identity'|'appearance'|'personality'|'relationship'|'habits'|'life',string>;updatedAt:string}
+export async function saveAvatar(subject:'shenyan'|'user',image:string):Promise<CharacterProfile>{const response=await apiFetch(`${API_BASE}/api/profiles/${subject}/avatar`,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({image})});if(!response.ok)throw new Error('头像未能同步');return {...await response.json(),subject};}
+export async function loadProfiles():Promise<CharacterProfile[]>{const response=await apiFetch(`${API_BASE}/api/profiles`);if(!response.ok)throw new Error('读取人物档案失败');return (await response.json()).map((p:any)=>({...p,subject:p.subject==='companion'?'shenyan':p.subject}));}
 export async function saveProfile(profile:CharacterProfile):Promise<CharacterProfile>{const response=await apiFetch(`${API_BASE}/api/profiles/${profile.subject}`,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({display_name:profile.displayName,categories:profile.categories})});if(!response.ok)throw new Error((await response.json().catch(()=>null))?.detail||'保存档案失败');return response.json();}
 export interface LifeNote{id:string;kind:'home'|'music'|'schedule'|'journal'|'cinema';title:string;content:string;created_at:string;updated_at:string}
 export interface MediaAsset{id:string;title:string;url:string;mime_type:string;created_at:string}
@@ -34,8 +34,8 @@ export async function deleteLifeNote(id:string):Promise<void>{const response=awa
 export type QQMusicAction='search'|'daily'|'radio'|'charts'|'chart_detail'|'playlist'|'report';
 export interface QQMusicSong{songMid:string;songName:string;singerName:string;songH5Url?:string;rank?:number;audioUrl?:string;playUrl?:string;songUrl?:string}
 export interface QQMusicChart{topId:number;topName:string;listenNum?:number;songList?:QQMusicSong[]}
-function qqMusicHeaders(contentType=false):Headers{const headers=new Headers(contentType?{'Content-Type':'application/json'}:undefined),key=currentQQMusicKey();if(key)headers.set('X-QQMusic-Key',key);return headers;}
-export async function qqMusicStatus():Promise<{configured:boolean}>{const response=await apiFetch(`${API_BASE}/api/qqmusic/status`,{headers:qqMusicHeaders()});if(!response.ok)throw new Error('无法读取 QQ 音乐状态');return response.json();}
+function qqMusicHeaders(contentType=false):Headers{return new Headers(contentType?{'Content-Type':'application/json'}:undefined);}
+export async function qqMusicStatus():Promise<{configured:boolean}>{const legacy=currentQQMusicKey();if(legacy)await saveQQMusicKey(legacy);const response=await apiFetch(`${API_BASE}/api/qqmusic/status`,{headers:qqMusicHeaders()});if(!response.ok)throw new Error('无法读取 QQ 音乐状态');return response.json();}
 export async function queryQQMusic(action:QQMusicAction,options:{keyword?:string;item_id?:number;page?:number;period?:'d'|'w'|'m'}={}):Promise<any>{const response=await apiFetch(`${API_BASE}/api/qqmusic/query`,{method:'POST',headers:qqMusicHeaders(true),body:JSON.stringify({action,...options})});if(!response.ok)throw new Error((await response.json().catch(()=>null))?.detail||'QQ 音乐连接失败');return response.json();}
 export interface HomeGameState{[key:string]:unknown;version?:number;schemaVersion?:number;scene?:'ground'|'upstairs'|'yard';actors?:Record<string,{x:number;y:number;facing:number;scene?:'ground'|'upstairs'|'yard';state?:string;activity?:string}>;pet_names?:Record<string,string>;furniture?:Record<string,unknown>}
 export async function loadHomeState():Promise<HomeGameState|null>{const response=await apiFetch(`${API_BASE}/api/life/home-state`);if(!response.ok)throw new Error('读取小家存档失败');return (await response.json()).state;}
@@ -312,3 +312,5 @@ export async function subscribeToPush():Promise<void>{
   const response=await apiFetch(`${API_BASE}/api/notifications/subscribe`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(subscription.toJSON())});
   if(!response.ok)throw new Error('保存通知订阅失败');
 }
+
+export async function bulkDeleteMemories(ids:string[]):Promise<number>{const response=await apiFetch(`${API_BASE}/api/memories/bulk-delete`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ids,confirm:true})});const data=await response.json().catch(()=>null);if(!response.ok)throw new Error(data?.detail||'记忆删除失败，未假定已删除');return data.deleted;}

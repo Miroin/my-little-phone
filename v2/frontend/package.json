@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build --base ./",
+    "test:identity": "node --experimental-strip-types tests/identity-home.mjs",
     "test:chat": "node --experimental-strip-types tests/chat-presentation.mjs",
     "test:surprises": "node --experimental-strip-types tests/surprise-frame.mjs",
     "preview": "vite preview",

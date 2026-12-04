@@ -13,6 +13,6 @@ export function HomeOverview({state,onEnter}:{state:HomeState;onEnter:(room:Room
         <div className="room-occupants">{occupants(room).map(item=><span key={item.id} title={item.activity} aria-hidden="true">{'species' in item?(item.species==='cat'?'猫':'犬'):item.name.slice(0,1)}</span>)}</div>
       </button>)}
     </section>
-    <footer className="home-family-strip"><div><small>AT HOME NOW</small><b>沈砚在{roomMeta[state.members.shenyan.room].name}</b><span>{state.members.shenyan.activity}</span></div><div><small>PETS</small><b>{state.pets.abi.name}与{state.pets.bernese.name}</b><span>各自在喜欢的地方待着</span></div></footer>
+    <footer className="home-family-strip"><div><small>AT HOME NOW</small><b>陪伴对象在{roomMeta[state.members.shenyan.room].name}</b><span>{state.members.shenyan.activity}</span></div><div><small>PETS</small><b>{state.pets.abi.name}与{state.pets.bernese.name}</b><span>各自在喜欢的地方待着</span></div></footer>
   </main>;
 }

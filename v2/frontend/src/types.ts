@@ -33,6 +33,8 @@ export interface CallRecord {
 }
 
 export interface Memory {
+  sourceType?:string;
+  sourceId?:string;
   id: string;
   layer: 'personality' | 'relationship' | 'user' | 'event' | 'feeling' | 'plan' | 'sample';
   content: string;

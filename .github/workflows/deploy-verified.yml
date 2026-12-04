@@ -30,6 +30,11 @@ jobs:
           SCHEDULER_TOKEN: ${{ secrets.SCHEDULER_TOKEN }}
           RENDER_DEPLOY_HOOK: ${{ secrets.RENDER_DEPLOY_HOOK }}
         run: python .github/scripts/deploy_verified.py
+      - name: 只读验证人格迁移与记忆隔离
+        env:
+          BACKEND_URL: ${{ secrets.BACKEND_BASE_URL }}
+          SCHEDULER_TOKEN: ${{ secrets.SCHEDULER_TOKEN }}
+        run: python .github/scripts/verify_live_identity.py
       - name: 验证真实思绪生成和无需保存的查看
         if: ${{ inputs.check_thought }}
         env:

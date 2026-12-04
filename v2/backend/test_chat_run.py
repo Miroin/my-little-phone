@@ -20,7 +20,7 @@ assert payload["stream"] is True
 assert "[[心绪]]" in payload["messages"][0]["content"]
 assert THOUGHT_PROMPT in payload["messages"][0]["content"]
 assert "其余回复不要出现任何格式标记" not in payload["messages"][0]["content"]
-assert "先具体接住感受" in payload["messages"][0]["content"]
+assert "认真听取具体感受" in payload["messages"][0]["content"]
 
 assistant = main.finish_chat(run_id, "嗯，不讲道理。你靠过来，我陪你待着。", selected)
 same_user, _, _, same_payload, _, cached = main.prepare_chat(body)
@@ -81,12 +81,14 @@ assert result["assistant"]["text"] == reply
 with main.db() as connection:
     saved = connection.execute("SELECT text FROM messages WHERE id=?", (result["assistant"]["id"],)).fetchone()["text"]
 assert split_thought(saved) == ("这件事我记住了。", "她连这个小细节都记得，我心里有点暖。")
+main.prepare_chat(main.ChatRequest(text="测试思绪", request_id="thought-roundtrip"))
 stream_saved = main.finish_chat("thought-roundtrip", reply, [])
 assert split_thought(stream_saved["text"]) == split_thought(saved)
 print("chat monologue contract and persistence tests passed")
 
 # Independent saved replies keep their own monologues when history is reloaded.
 second_reply='那就一起去。[[心绪]]我也很期待这次散步。[[/心绪]]'
+main.prepare_chat(main.ChatRequest(text='第二条思绪',request_id='thought-second-roundtrip'))
 second_saved=main.finish_chat('thought-second-roundtrip',second_reply,[])
 reloaded=main.messages(limit=200,offset=0)
 by_id={row['id']:row['text'] for row in reloaded}

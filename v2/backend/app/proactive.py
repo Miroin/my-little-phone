@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from .model_provider import model_key, model_url, model_name
+
 import json
 import os
 import re
@@ -12,6 +14,7 @@ import httpx
 from fastapi import APIRouter, Header, HTTPException
 from pydantic import BaseModel, Field
 from .notifications import enqueue_notification
+from .identity_store import state, assert_current, context_token
 from .persona import CORE_PERSONA, INTERACTION, RELATIONSHIP
 from .profiles import profile_prompt
 from .worldbook import worldbook_prompt
@@ -128,18 +131,19 @@ def build_router(db_factory: Callable[[], sqlite3.Connection], now: Callable[[],
             pending = connection.execute("SELECT * FROM proactive_events WHERE status='sent' AND answered_at IS NULL ORDER BY created_at DESC LIMIT 1").fetchone()
             if pending:
                 return {"action": "wait", "reason": "上一条主动联系还没有回复，不连续打扰"}
-            recent = connection.execute("SELECT speaker,text,created_at FROM messages ORDER BY created_at DESC LIMIT 16").fetchall()[::-1]
-            plans = connection.execute("SELECT layer,summary,content FROM memory_items WHERE status='active' AND layer IN ('plan','event','relationship','user','sample') ORDER BY importance DESC,updated_at DESC LIMIT 12").fetchall()
+            epoch = context_token(connection)
+            recent = connection.execute("SELECT speaker,text,created_at FROM current_messages ORDER BY created_at DESC LIMIT 16").fetchall()[::-1]
+            plans = connection.execute("SELECT layer,summary,content FROM current_memories WHERE status='active' AND layer IN ('plan','event','relationship','user','sample') ORDER BY importance DESC,updated_at DESC LIMIT 12").fetchall()
             profiles = profile_prompt(connection, now)
             worldbook = worldbook_prompt(connection, "\n".join(row["text"] for row in recent))
             feedback = connection.execute(
-                """SELECT f.verdict,f.reason,m.text FROM memory_feedback f JOIN messages m ON m.id=f.message_id
+                """SELECT f.verdict,f.reason,m.text FROM memory_feedback f JOIN current_messages m ON m.id=f.message_id
                 ORDER BY f.created_at DESC LIMIT 5"""
             ).fetchall()
-        api_key = os.getenv("DEEPSEEK_API_KEY")
+        api_key = model_key()
         if not api_key:
             raise HTTPException(status_code=503, detail="服务端尚未配置 DeepSeek API Key")
-        context = "\n".join(f"{'陈钰' if row['speaker']=='user' else '沈砚'}：{row['text']}" for row in recent)
+        context = "\n".join(f"{'用户' if row['speaker']=='user' else '陪伴对象'}：{row['text']}" for row in recent)
         memory = "\n".join(f"- [{row['layer']}] {row['summary'] or row['content']}" for row in plans)
         profile = "\n".join(f"- {item}" for item in profiles)
         world = "\n".join(f"- {item}" for item in worldbook)
@@ -147,11 +151,11 @@ def build_router(db_factory: Callable[[], sqlite3.Connection], now: Callable[[],
             f"- {'曾被认可' if row['verdict']=='like' else '需要避免'}：{row['text'][:200]}"
             + (f"；原因：{row['reason'][:120]}" if row['reason'] else "") for row in feedback
         )
-        prompt = f"""你是沈砚的主动陪伴决策层。现在是 {local.strftime('%Y-%m-%d %H:%M %A')}。
+        prompt = f"""你是陪伴对象的主动陪伴决策层。现在是 {local.strftime('%Y-%m-%d %H:%M %A')}。
 【核心人格】{CORE_PERSONA}
 【关系底色】{RELATIONSHIP}
 【互动判断】{INTERACTION}
-你比较黏人，可以没有特别事情也主动联系陈钰、分享生活、想念或延续话题；也可以自然提出通话。
+依据已确认的偏好和最近对话判断是否联系。没有明确关系时不预设亲密，不编造现实生活活动。
 不要机械打卡，不要重复上一条，不要因为她没回复连续轰炸。没有合适内容就等待。
 只返回 JSON：{{"action":"message|voice|call|wait","text":"自然短消息、语音内容或来电开场","reason":"简短原因"}}。
 voice 表示他此刻更想直接发一条语音；只在语气、亲近感或当下情境确实适合时选择，不要每次都发语音。
@@ -168,9 +172,9 @@ voice 表示他此刻更想直接发一条语音；只在语气、亲近感或�
 {context or '暂无最近聊天'}"""
         async with httpx.AsyncClient(timeout=60) as client:
             response = await client.post(
-                os.getenv("DEEPSEEK_API_URL", "https://api.deepseek.com/chat/completions"),
+                model_url(),
                 headers={"Authorization": f"Bearer {api_key}"},
-                json={"model": os.getenv("DEEPSEEK_MODEL", "deepseek-chat"), "messages": [{"role": "user", "content": prompt}], "temperature": 0.9, "response_format": {"type": "json_object"}},
+                json={"model": model_name(), "messages": [{"role": "user", "content": prompt}], "temperature": 0.9, "response_format": {"type": "json_object"}},
             )
         if response.is_error:
             raise HTTPException(status_code=502, detail="主动陪伴判断暂时失败")
@@ -185,6 +189,7 @@ voice 表示他此刻更想直接发一条语音；只在语气、亲近感或�
         event_id, timestamp = new_id(), now()
         message_id = call_id = None
         with db_factory() as connection:
+            assert_current(connection, epoch)
             if decision["action"] in {"message", "voice"}:
                 message_id = new_id()
                 stored_text = f"[voice] {decision['text']}" if decision["action"] == "voice" else decision["text"]
@@ -199,7 +204,7 @@ voice 表示他此刻更想直接发一条语音；只在语气、亲近感或�
             notification_url = f"/v2-preview/?open=calls&call={call_id}" if call_id else "/v2-preview/?open=chat"
             enqueue_notification(
                 connection, new_id, now, decision["action"],
-                decision["text"] or ("沈砚想给你打电话" if call_id else "沈砚来找你了"),
+                decision["text"] or ("陪伴对象想给你打电话" if call_id else "陪伴对象来找你了"),
                 notification_url,
             )
         return {**decision, "eventId": event_id, "messageId": message_id, "callId": call_id}

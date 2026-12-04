@@ -50,6 +50,7 @@ turns = [
     ("assistant", "记住了，会单独备注。"),
 ]
 with main.db() as connection:
+    connection.execute("UPDATE identity_state SET context_since=? WHERE id=1", ((base-timedelta(minutes=1)).isoformat(),))
     for index, (speaker, text) in enumerate(turns):
         connection.execute(
             "INSERT INTO messages VALUES(?,?,?,?,?,?)",

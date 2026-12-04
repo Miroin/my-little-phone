@@ -167,7 +167,7 @@ def apply_plan(plan):
         git('merge-base','--is-ancestor',target,plan['base_sha'])
         if len(git('rev-list','--parents','-n','1',target).split()) != 2:
             raise ValueError('Only a single-parent autonomous change can be undone')
-        if not git('log','-1','--format=%s',target).startswith('Shenyan: '):
+        if not git('log','-1','--format=%s',target).startswith(('Companion: ', 'Shenyan: ')):
             raise ValueError('Not an autonomous commit')
         paths=git('diff-tree','--no-commit-id','--name-only','-r',target).splitlines()
         if any(not (allowed(p) or p.startswith('v2-preview/')) for p in paths):
@@ -276,10 +276,10 @@ def publish(plan,dist):
         if not (dist/'index.html').is_file():
             raise ValueError('Missing verified frontend build')
         (ROOT/'v2-preview'/'revision.json').write_text(json.dumps({'run':plan['run_id'],'action':plan['action']}),encoding='utf-8')
-    git('config','user.name','Shenyan')
-    git('config','user.email','shenyan@my-little-phone.invalid')
+    git('config','user.name','Little Phone Companion')
+    git('config','user.email','companion@my-little-phone.invalid')
     git('add','v2/frontend/src','v2/backend/app','v2-preview')
-    git('commit','-m','Shenyan: '+('restore previous website' if plan['action']=='rollback' else plan['summary'].replace('\n',' ')[:100]))
+    git('commit','-m','Companion: '+('restore previous website' if plan['action']=='rollback' else plan['summary'].replace('\n',' ')[:100]))
     sha=git('rev-parse','HEAD')
     summary='已撤销最近一次网站改动；聊天、思绪和存档保留。' if plan['action']=='rollback' else plan['summary']
     finish(plan,'rollback_publishing' if plan['action']=='rollback' else 'publishing',summary,sha)

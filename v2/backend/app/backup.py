@@ -8,11 +8,13 @@ import sqlite3
 from pathlib import Path
 from typing import Callable
 
+from .identity_store import state
 from fastapi import APIRouter, File, HTTPException, Response, UploadFile
 from pydantic import BaseModel
 
 
 BACKUP_TABLES = (
+    "identity_state", "memory_tombstones", "blocked_memory_sources", "identity_entries", "identity_history", "identity_dialogue", "identity_archives",
     "messages", "memories", "calls", "memory_items", "memory_evidence", "memory_jobs",
     "memory_feedback", "memory_usage", "import_batches", "imported_conversations",
     "imported_messages", "memory_candidates", "memory_candidate_conflicts",
@@ -52,7 +54,7 @@ def build_router(db_factory: Callable[[], sqlite3.Connection], now: Callable[[],
 
     @router.get("/export")
     def export_backup() -> Response:
-        payload: dict[str, object] = {"schemaVersion": 1, "exportedAt": now(), "tables": {}}
+        payload: dict[str, object] = {"schemaVersion": 2, "exportedAt": now(), "tables": {}}
         with db_factory() as connection:
             existing = _tables(connection)
             for table in BACKUP_TABLES:
@@ -92,7 +94,7 @@ def build_router(db_factory: Callable[[], sqlite3.Connection], now: Callable[[],
             checksum = envelope["checksum"]
         except (UnicodeDecodeError, json.JSONDecodeError, KeyError, TypeError) as exc:
             raise HTTPException(status_code=400, detail="这不是有效的小手叽 v2 备份") from exc
-        if envelope.get("format") != "my-little-phone-v2-backup" or payload.get("schemaVersion") != 1:
+        if envelope.get("format") != "my-little-phone-v2-backup" or payload.get("schemaVersion") not in (1, 2):
             raise HTTPException(status_code=400, detail="备份格式或版本不受支持")
         actual = hashlib.sha256(_canonical(payload)).hexdigest()
         if actual != checksum:
@@ -107,7 +109,7 @@ def build_router(db_factory: Callable[[], sqlite3.Connection], now: Callable[[],
         return {
             "token": token, "checksum": checksum, "exportedAt": payload.get("exportedAt"),
             "counts": {name: len(rows) for name, rows in incoming.items() if isinstance(rows, list)},
-            "mode": "merge-only", "warning": "确认后只补充缺失数据，不覆盖现有记录。",
+            "mode": "merge-only", "warning": "只补充缺失数据。旧人格、已删除记忆与旧提取任务不会恢复；世界书恢复后默认停用。",
         }
 
     @router.post("/restore-confirm")
@@ -126,7 +128,25 @@ def build_router(db_factory: Callable[[], sqlite3.Connection], now: Callable[[],
             audio_dir.mkdir(parents=True, exist_ok=True)
             media_dir.mkdir(parents=True, exist_ok=True)
             existing = _tables(connection)
+            current_identity = state(connection)
+            incoming_identity = payload.get('tables', {}).get('identity_state', [])
+            pristine = (not connection.execute('SELECT 1 FROM messages LIMIT 1').fetchone()
+                        and not connection.execute('SELECT 1 FROM identity_history LIMIT 1').fetchone()
+                        and not connection.execute('SELECT 1 FROM memory_tombstones LIMIT 1').fetchone()
+                        and not connection.execute("SELECT 1 FROM character_profiles WHERE display_name!='' AND display_name!='未命名' LIMIT 1").fetchone())
+            if pristine and incoming_identity and incoming_identity[0].get('migration') == current_identity['migration']:
+                incoming = incoming_identity[0]
+                connection.execute('UPDATE identity_state SET epoch=?,context_since=?,memory_since=?,deleted_count=? WHERE id=1',
+                    (incoming['epoch'],incoming['context_since'],incoming['memory_since'],incoming.get('deleted_count',0)))
+                current_identity = state(connection)
+            compatible = bool(incoming_identity and incoming_identity[0].get('epoch') == current_identity['epoch'])
+            protected = {'identity_state','memory_jobs','proactive_events','memories'}
+            identity_data = {'identity_entries','identity_dialogue','memory_items','memory_evidence','memory_usage',
+                             'companion_life','companion_life_events','repository_autonomy_runs','memory_feedback','memory_candidates','memory_candidate_conflicts','extraction_jobs','extraction_chunks','extraction_runs'}
             for table in BACKUP_TABLES:
+                if table in protected or (not compatible and table in identity_data):
+                    inserted[table] = 0
+                    continue
                 rows = payload.get("tables", {}).get(table, [])
                 if table not in existing or not isinstance(rows, list) or not rows:
                     inserted[table] = 0
@@ -135,6 +155,12 @@ def build_router(db_factory: Callable[[], sqlite3.Connection], now: Callable[[],
                 count = 0
                 for row in rows:
                     if not isinstance(row, dict):
+                        continue
+                    if table == 'character_profiles' and row.get('subject') != 'user' and (not compatible or row.get('subject')!='companion'):
+                        continue
+                    if table == 'worldbook_entries':
+                        row = {**row, 'enabled': 0}
+                    if table in ('memory_evidence','memory_usage') and not connection.execute('SELECT 1 FROM memory_items WHERE id=?',(row.get('memory_id'),)).fetchone():
                         continue
                     if table == "audio_assets":
                         row = {**row, "path": str(audio_dir / f"{row['id']}.mp3")}

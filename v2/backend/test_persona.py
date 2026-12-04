@@ -12,7 +12,9 @@ for text, expected in cases.items():
     assert detect_scene(text).name == expected
 
 prompt = build_system_prompt(detect_scene("我有点难过"), ["[event] 一起去吃过火锅"])
-assert "先具体接住感受" in prompt
+assert "认真听取具体感受" in prompt
 assert "一起去吃过火锅" in prompt
-assert "不靠冷淡" in prompt
+assert "双方关系尚未预设" in prompt
+assert "沈砚" not in prompt
+assert "26岁" not in prompt
 print("persona scene tests passed")

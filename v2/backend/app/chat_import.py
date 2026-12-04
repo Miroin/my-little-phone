@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
 
+from .identity_store import assert_source
 from fastapi import APIRouter, File, HTTPException, Query, UploadFile
 from pydantic import BaseModel, Field
 
@@ -306,6 +307,7 @@ def build_router(
         created = 0
         timestamp = now()
         with db_factory() as connection:
+            assert_source(connection, "batch", batch_id)
             install_schema(connection)
             if not connection.execute("SELECT 1 FROM import_batches WHERE id=? AND status='previewed'", (batch_id,)).fetchone():
                 raise HTTPException(status_code=404, detail="没有找到已经读取完成的导入批次")
@@ -322,7 +324,7 @@ def build_router(
                     if not matched_layer:
                         continue
                     following = next((item for item in rows if item["ordinal"] == row["ordinal"] + 1 and item["speaker"] == "assistant"), None)
-                    evidence = row["text"] + (("\n沈砚：" + following["text"]) if following else "")
+                    evidence = row["text"] + (("\n陪伴对象：" + following["text"]) if following else "")
                     summary = row["text"].replace("\n", " ").strip()[:180]
                     source_hash = hashlib.sha256(f"{matched_layer}\n{row['text']}".encode("utf-8")).hexdigest()
                     cursor = connection.execute(
@@ -369,6 +371,7 @@ def build_router(
     def update_candidate(batch_id: str, candidate_id: str, body: CandidateUpdate) -> dict:
         summary = " ".join(body.summary.split()).strip()
         with db_factory() as connection:
+            assert_source(connection, "batch", batch_id)
             install_schema(connection)
             cursor = connection.execute(
                 "UPDATE memory_candidates SET layer=?,summary=?,source_hash=? WHERE id=? AND batch_id=? AND status='pending'",
@@ -385,6 +388,7 @@ def build_router(
         timestamp = now()
         created = 0
         with db_factory() as connection:
+            assert_source(connection, "batch", batch_id)
             install_schema(connection)
             connection.execute("DELETE FROM memory_candidate_conflicts WHERE batch_id=? AND status='open'", (batch_id,))
             candidates = connection.execute(
@@ -425,6 +429,7 @@ def build_router(
     @router.get("/{batch_id}/candidates/{candidate_id}/conflicts")
     def candidate_conflicts(batch_id: str, candidate_id: str) -> list[dict]:
         with db_factory() as connection:
+            assert_source(connection, "batch", batch_id)
             install_schema(connection)
             rows = connection.execute(
                 """SELECT c.*,o.summary other_summary,m.summary memory_summary,m.content memory_content
@@ -478,6 +483,7 @@ def build_router(
         timestamp = now()
         placeholders = ",".join("?" for _ in body.ids)
         with db_factory() as connection:
+            assert_source(connection, "batch", batch_id)
             install_schema(connection)
             rows = connection.execute(
                 f"SELECT * FROM memory_candidates WHERE batch_id=? AND status='pending' AND id IN ({placeholders})",
@@ -514,6 +520,7 @@ def build_router(
     def reject_candidates(batch_id: str, body: CandidateSelection) -> dict:
         placeholders = ",".join("?" for _ in body.ids)
         with db_factory() as connection:
+            assert_source(connection, "batch", batch_id)
             install_schema(connection)
             cursor = connection.execute(
                 f"UPDATE memory_candidates SET status='rejected' WHERE batch_id=? AND status='pending' AND id IN ({placeholders})",

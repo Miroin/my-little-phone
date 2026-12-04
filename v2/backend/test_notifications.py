@@ -35,7 +35,7 @@ with main.db() as connection:
         "/v2-preview/?open=calls&call=test-call",
     )
     notice = connection.execute("SELECT * FROM notification_outbox WHERE id=?", (call_notice,)).fetchone()
-    assert notice["title"] == "沈砚来电"
+    assert notice["title"] == "陪伴对象来电"
     assert notice["url"].endswith("open=calls&call=test-call")
     connection.execute(
         "INSERT INTO notification_outbox VALUES(?,?,?,?,?,?,?,?,?,?)",

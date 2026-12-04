@@ -16,7 +16,7 @@ from app import main
 
 client = TestClient(main.app)
 main.create_memory(main.MemoryCreate(layer="relationship", content="难过时先陪伴", status="active", importance=9))
-client.put("/api/profiles/shenyan", json={"display_name": "沈砚", "categories": {"relationship": "陈钰的恋人"}})
+client.put("/api/profiles/user", json={"display_name":"用户", "categories":{"habits":"喜欢花草"}})
 import base64
 avatar = "data:image/jpeg;base64," + base64.b64encode(b"\xff\xd8\xffavatar\xff\xd9").decode()
 assert client.put("/api/profiles/shenyan/avatar", json={"image": avatar}).status_code == 200
@@ -73,9 +73,9 @@ assert fresh_confirmed.json()["inserted"]["character_profiles"] == 2
 assert fresh_confirmed.json()["inserted"]["life_notes"] == 1
 assert fresh_confirmed.json()["inserted"]["media_assets"] == 1
 assert fresh_confirmed.json()["inserted"]["home_game_state"] == 1
-assert client.get("/api/profiles").json()[0]["categories"]["relationship"] == "陈钰的恋人"
+assert next(item for item in client.get("/api/profiles").json() if item["subject"]=="user")["categories"]["habits"] == "喜欢花草"
 assert len(client.get("/api/life/media").json()) == 1
-assert next(item for item in client.get("/api/profiles").json() if item["subject"] == "shenyan")["avatarUrl"] == avatar
+assert next(item for item in client.get("/api/profiles").json() if item["subject"] == "companion")["avatarUrl"] == avatar
 assert "希望她放松一点" in next(item for item in client.get("/api/messages").json() if item["id"] == "saved-thought")["text"]
 assert client.get('/api/companion/life-state').json()['circadian']['enabled'] is False
 assert client.get('/api/companion/life-state').json()['last_intimacy_at']

@@ -4,6 +4,7 @@ import os
 from typing import Any, Literal
 
 import httpx
+from . import credentials
 from fastapi import APIRouter, Header, HTTPException
 from pydantic import BaseModel, Field
 
@@ -20,11 +21,25 @@ class QQMusicRequest(BaseModel):
     period: Literal["d", "w", "m"] = "m"
 
 
-def build_router() -> APIRouter:
+class MusicCredential(BaseModel):
+    key: str = Field(max_length=500)
+
+def build_router(db_factory=None) -> APIRouter:
     router = APIRouter(prefix="/api/qqmusic", tags=["qqmusic"])
 
     def resolve_api_key(device_key: str | None) -> str:
-        return (device_key or os.getenv("QQMUSIC_API_KEY", "")).strip()
+        if device_key: return device_key.strip()  # Old clients can migrate without losing access.
+        if db_factory:
+            with db_factory() as connection:
+                saved=credentials.read(connection,'qqmusic')
+                if saved:return saved
+        return os.getenv('QQMUSIC_API_KEY','').strip()
+
+    @router.put('/credential')
+    def put_credential(body: MusicCredential):
+        if not db_factory: raise HTTPException(503,'服务存储尚未就绪')
+        with db_factory() as connection: credentials.save(connection,'qqmusic',body.key.strip())
+        return {'saved':True}
 
     @router.get("/status")
     def status(device_key: str | None = Header(default=None, alias="X-QQMusic-Key")) -> dict[str, bool]:

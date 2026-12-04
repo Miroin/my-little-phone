@@ -23,6 +23,7 @@ with patch.object(thoughts,'generate_thought',AsyncMock(side_effect=RuntimeError
     assert asyncio.run(thoughts.complete_thought('成功的正文',context))=='成功的正文'
 
 with main.db() as c:
+    c.execute("UPDATE identity_state SET context_since='2026-12-01' WHERE id=1")
     for id,speaker,text,stamp in [('before','user','今天一起散步吧','2026-12-03T01:00:00Z'),
                                   ('target','assistant','好，一起去。','2026-12-03T01:01:00Z'),
                                   ('future','user','后来的话不能影响之前的思绪','2026-12-03T01:02:00Z'),

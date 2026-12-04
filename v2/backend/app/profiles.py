@@ -8,9 +8,9 @@ from typing import Callable, Literal
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
-from .companion_life import life_context
+from .identity_store import confirmed_context, display_name, state
 
-ProfileSubject = Literal["shenyan", "user"]
+ProfileSubject = Literal["companion", "shenyan", "user"]
 PROFILE_CATEGORIES = ("identity", "appearance", "personality", "relationship", "habits", "life")
 
 
@@ -30,8 +30,8 @@ def install_profile_schema(connection: sqlite3.Connection, now: Callable[[], str
     )
     if seed:
         empty = json.dumps({key: "" for key in PROFILE_CATEGORIES}, ensure_ascii=False)
-        connection.execute("INSERT OR IGNORE INTO character_profiles VALUES('shenyan','沈砚',?,?)", (empty, now()))
-        connection.execute("INSERT OR IGNORE INTO character_profiles VALUES('user','陈钰',?,?)", (empty, now()))
+        connection.execute("INSERT OR IGNORE INTO character_profiles VALUES('companion','',?,?)", (empty, now()))
+        connection.execute("INSERT OR IGNORE INTO character_profiles VALUES('user','',?,?)", (empty, now()))
 
 
 def profile_dict(row: sqlite3.Row) -> dict:
@@ -44,18 +44,17 @@ def profile_prompt(connection: sqlite3.Connection, now: Callable[[], str]) -> li
     install_profile_schema(connection, now)
     output: list[str] = []
     labels = {"identity": "身份基础", "appearance": "外貌形象", "personality": "性格内核", "relationship": "关系相处", "habits": "习惯偏好", "life": "生活背景"}
-    for row in connection.execute("SELECT * FROM character_profiles ORDER BY subject"):
-        name, categories = row["display_name"], json.loads(row["categories_json"])
+    output.extend(confirmed_context(connection))
+    for row in connection.execute("SELECT * FROM character_profiles WHERE subject='user'"):
+        categories = json.loads(row['categories_json'])
+        if row['display_name']:
+            output.append('[用户名字] ' + row['display_name'])
         for key in PROFILE_CATEGORIES:
-            value = str(categories.get(key) or "").strip()
-            if value:
-                output.append(f"[档案/{name}/{labels[key]}] {value}")
-    output.append(life_context(connection, now()))
-    if connection.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='repository_autonomy_runs'").fetchone():
-        updates = connection.execute("SELECT status,summary,updated_at FROM repository_autonomy_runs ORDER BY created_at DESC LIMIT 3").fetchall()
-        if updates:
-            output.append('[网站自主更新实况] 下面是执行系统记录，只有 deployed 表示已验证上线；其他状态不能说已经改好了。没有记录的修改不要编造。')
-            output.extend(f"[网站更新/{item['status']}/{item['updated_at']}] {item['summary']}" for item in updates)
+            # Preserve user data in storage, but do not silently import old relationship claims.
+            if key == 'relationship':
+                continue
+            if categories.get(key) and not any(name in str(categories[key]) for name in ('沈砚','Shen Yan','Shenyan')):
+                output.append(f"[用户资料/{labels[key]}] {categories[key]}")
     return output
 
 
@@ -66,13 +65,20 @@ def build_router(db_factory: Callable[[], sqlite3.Connection], now: Callable[[],
     def list_profiles() -> list[dict]:
         with db_factory() as connection:
             install_profile_schema(connection, now)
-            return [profile_dict(row) for row in connection.execute("SELECT * FROM character_profiles ORDER BY subject")]
+            items = [profile_dict(row) for row in connection.execute("SELECT * FROM character_profiles ORDER BY subject")]
+            for item in items:
+                if item['subject'] == 'companion':
+                    item['displayName'] = display_name(connection)
+                    item['identityEpoch'] = state(connection)['epoch']
+            return items
 
     @router.put("/{subject}")
     def update_profile(subject: ProfileSubject, body: ProfileUpdate) -> dict:
         unknown = set(body.categories) - set(PROFILE_CATEGORIES)
         if unknown:
             raise HTTPException(status_code=400, detail=f"未知档案分类：{', '.join(sorted(unknown))}")
+        if subject != "user":
+            raise HTTPException(409, "请到人格管理提出修改，双方确认后生效")
         categories = {key: str(body.categories.get(key) or "").strip()[:3000] for key in PROFILE_CATEGORIES}
         with db_factory() as connection:
             install_profile_schema(connection, now)
@@ -88,6 +94,7 @@ def build_router(db_factory: Callable[[], sqlite3.Connection], now: Callable[[],
 
     @router.put("/{subject}/avatar")
     def update_avatar(subject: ProfileSubject, body: AvatarUpdate) -> dict:
+        subject = "companion" if subject == "shenyan" else subject
         # Store alongside the existing profile JSON so full/cloud backups keep it.
         if body.image:
             prefix = "data:image/jpeg;base64,"

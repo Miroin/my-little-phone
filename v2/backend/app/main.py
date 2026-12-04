@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from .model_provider import model_key, model_url, model_name
+
 import hashlib
 import hmac
 import json
@@ -22,6 +24,8 @@ from pydantic import BaseModel, Field
 from .chat_import import build_router as build_chat_import_router, install_schema as install_import_schema
 from .backup import build_router as build_backup_router
 from .memory_extract import build_router as build_memory_extract_router, install_extraction_schema, parse_candidate_payload
+from .identity import build_router as build_identity_router
+from .identity_store import install as install_identity, state as identity_state, assert_current, assert_source, forget
 from .persona import build_system_prompt, detect_scene
 from .chat_thoughts import THOUGHT_PROMPT, split_thought, complete_thought, generate_thought
 from .companion_life import install_life_clock, advance_morning, record_life_event, build_router as build_life_clock_router
@@ -156,6 +160,8 @@ def db() -> sqlite3.Connection:
     install_life_clock(connection)
     install_site_schema(connection)
     install_repository_schema(connection)
+    install_identity(connection, now)
+    connection.commit()
     return connection
 
 
@@ -166,9 +172,10 @@ app.include_router(build_voice_router(db, now, new_id, ROOT))
 app.include_router(build_proactive_router(db, now, new_id))
 app.include_router(build_notification_router(db, now, new_id))
 app.include_router(build_profile_router(db, now))
+app.include_router(build_identity_router(db, now))
 app.include_router(build_life_router(db, now, new_id))
 app.include_router(build_worldbook_router(db, now, new_id))
-app.include_router(build_qqmusic_router())
+app.include_router(build_qqmusic_router(db))
 app.include_router(build_life_clock_router(db, now))
 app.include_router(build_site_router(db, now, new_id))
 app.include_router(build_repository_router(db, now, new_id))
@@ -295,16 +302,16 @@ def retrieve_memories(connection: sqlite3.Connection, query: str, limit: int = 8
     terms = query_terms(query)
     query_grams = ngrams(query)
     rows = connection.execute(
-        "SELECT * FROM memory_items WHERE status='active' ORDER BY importance DESC,COALESCE(last_reinforced_at,occurred_at,created_at) DESC LIMIT 250"
+        "SELECT * FROM current_memories WHERE status='active' ORDER BY importance DESC,COALESCE(last_reinforced_at,occurred_at,created_at) DESC LIMIT 250"
     ).fetchall()
     scored: list[tuple[sqlite3.Row, float]] = []
     for row in rows:
         haystack = " ".join((row["content"], row["summary"], row["tags_json"])).lower()
         overlap = sum(1 for term in terms if term in haystack)
         semantic = cosine_similarity(query_grams, ngrams(haystack))
-        layer_bonus = 2.5 if row["layer"] in {"personality", "relationship"} else 0
+        layer_bonus = 0
         score = overlap * 3.2 + semantic * 9 + float(row["importance"]) * 0.55 + float(row["confidence"]) + layer_bonus
-        if overlap or semantic >= 0.12 or row["layer"] in {"personality", "relationship"}:
+        if overlap or semantic >= 0.12:
             scored.append((row, score))
     scored.sort(key=lambda item: item[1], reverse=True)
     return scored[:limit]
@@ -314,7 +321,7 @@ def interaction_feedback(connection: sqlite3.Connection, scene: str, limit: int 
     """Use feedback as bounded scene hints, never as unverified persona facts."""
     rows = connection.execute(
         """SELECT f.verdict,f.reason,m.text,COALESCE(r.scene,f.scene) actual_scene
-        FROM memory_feedback f JOIN messages m ON m.id=f.message_id
+        FROM memory_feedback f JOIN current_messages m ON m.id=f.message_id
         LEFT JOIN chat_runs r ON r.assistant_message_id=f.message_id
         WHERE COALESCE(r.scene,f.scene)=? OR f.scene='chat'
         ORDER BY CASE WHEN COALESCE(r.scene,f.scene)=? THEN 0 ELSE 1 END,f.created_at DESC LIMIT ?""",
@@ -327,7 +334,7 @@ def interaction_feedback(connection: sqlite3.Connection, scene: str, limit: int 
             hints.append(f"[同类情境曾被认可] {reply}（学习回应判断与节奏，不照抄句子）")
         else:
             reason = re.sub(r"\s+", " ", row["reason"] or "").strip()[:160]
-            suffix = f"；陈钰指出：{reason}" if reason else ""
+            suffix = f"；用户指出：{reason}" if reason else ""
             hints.append(f"[同类情境需要避免] {reply}{suffix}（这是修正信号，不是新的角色事实）")
     return hints
 
@@ -339,7 +346,10 @@ def sse(event: str, data: dict) -> str:
 def prepare_chat(body: ChatRequest) -> tuple[dict, list[sqlite3.Row], list[tuple[sqlite3.Row, float]], object, str, str]:
     run_id = body.request_id or new_id()
     with db() as connection:
-        existing = connection.execute("SELECT * FROM chat_runs WHERE id=?", (run_id,)).fetchone()
+        old_run = connection.execute("SELECT created_at FROM chat_runs WHERE id=?", (run_id,)).fetchone()
+        if old_run and old_run[0] < identity_state(connection)["context_since"]:
+            raise HTTPException(409, "这次发送属于旧人格，请重新发起")
+        existing = connection.execute("SELECT * FROM chat_runs WHERE id=? AND created_at>=(SELECT context_since FROM identity_state WHERE id=1)", (run_id,)).fetchone()
         if existing and existing["status"] == "complete" and existing["assistant_message_id"]:
             user_row = connection.execute("SELECT * FROM messages WHERE id=?", (existing["user_message_id"],)).fetchone()
             assistant_row = connection.execute("SELECT * FROM messages WHERE id=?", (existing["assistant_message_id"],)).fetchone()
@@ -357,7 +367,7 @@ def prepare_chat(body: ChatRequest) -> tuple[dict, list[sqlite3.Row], list[tuple
                 "INSERT INTO chat_runs(id,user_message_id,status,scene,created_at,updated_at) VALUES(?,?,?,?,?,?)",
                 (run_id, user["id"], "pending", scene.name, user["createdAt"], user["createdAt"]),
             )
-        recent = list(connection.execute("SELECT speaker,text FROM messages ORDER BY created_at DESC LIMIT 24"))[::-1]
+        recent = list(connection.execute("SELECT speaker,text FROM current_messages ORDER BY created_at DESC LIMIT 24"))[::-1]
         scene = detect_scene(user["text"])
         advance_morning(connection, now())
         record_life_event(connection, user["createdAt"], run_id, scene.name)
@@ -365,13 +375,13 @@ def prepare_chat(body: ChatRequest) -> tuple[dict, list[sqlite3.Row], list[tuple
         profiles = profile_prompt(connection, now)
         worldbook = worldbook_prompt(connection, user["text"])
         feedback = interaction_feedback(connection, scene.name)
-        legacy = [] if selected else connection.execute("SELECT category,text FROM memories WHERE active=1 ORDER BY created_at DESC LIMIT 8").fetchall()
+        legacy = []
     prompt_memories = [f"[{row['layer']}] {row['summary'] or row['content']}" for row, _ in selected]
     if not prompt_memories:
         prompt_memories = [f"[旧版/{item['category']}] {item['text']}" for item in legacy]
     prompt_memories = [*profiles, *worldbook, *prompt_memories, *feedback]
     payload = {
-        "model": os.getenv("DEEPSEEK_MODEL", "deepseek-chat"),
+        "model": model_name(),
         "messages": [{"role": "system", "content": build_system_prompt(scene, prompt_memories) + THOUGHT_PROMPT}, *[
             {"role": "assistant" if item["speaker"] == "assistant" else "user", "content": item["text"]} for item in recent
         ]],
@@ -389,9 +399,13 @@ def prepare_chat(body: ChatRequest) -> tuple[dict, list[sqlite3.Row], list[tuple
 def finish_chat(run_id: str, answer: str, selected: list[tuple[sqlite3.Row, float]]) -> dict:
     assistant = {"id": new_id(), "speaker": "assistant", "kind": "text", "text": answer.strip(), "createdAt": now(), "callId": None}
     with db() as connection:
+        run = connection.execute("SELECT created_at FROM chat_runs WHERE id=?", (run_id,)).fetchone()
+        if not run or run[0] < identity_state(connection)["context_since"]:
+            raise HTTPException(409, "人格已更新，请重新发送")
         connection.execute("INSERT INTO messages VALUES(?,?,?,?,?,?)", (assistant["id"], "assistant", "text", assistant["text"], assistant["createdAt"], None))
         connection.execute("UPDATE chat_runs SET assistant_message_id=?,status='complete',updated_at=? WHERE id=?", (assistant["id"], now(), run_id))
         for rank, (row, score) in enumerate(selected, start=1):
+            if not connection.execute("SELECT 1 FROM memory_items WHERE id=?",(row["id"],)).fetchone(): continue
             connection.execute("INSERT OR IGNORE INTO memory_usage VALUES(?,?,?,?,?)", (assistant["id"], row["id"], rank, score, now()))
     return assistant
 
@@ -400,7 +414,7 @@ def finish_chat(run_id: str, answer: str, selected: list[tuple[sqlite3.Row, floa
 def health() -> dict:
     with db() as connection:
         memory_count = connection.execute("SELECT COUNT(*) FROM memory_items WHERE status!='deleted'").fetchone()[0]
-    return {"ok": True, "database": DB_PATH.name, "modelConfigured": bool(os.getenv("DEEPSEEK_API_KEY")), "memorySchema": 2, "memoryCount": memory_count, "revision": os.getenv("RENDER_GIT_COMMIT", "")}
+    return {"ok": True, "database": DB_PATH.name, "modelConfigured": bool(model_key()), "memorySchema": 2, "identityMigration": identity_state(connection)["migration"], "deletedLegacyMemories": identity_state(connection)["deleted_count"], "memoryCount": memory_count, "revision": os.getenv("RENDER_GIT_COMMIT", "")}
 
 
 @app.post("/api/cloud-backup/sync")
@@ -426,7 +440,7 @@ def private_session() -> dict:
 def service_readiness() -> dict:
     checks = {
         "database": False,
-        "deepseek": bool(os.getenv("DEEPSEEK_API_KEY", "").strip()),
+        "deepseek": bool(model_key().strip()),
         "minimax": bool(os.getenv("MINIMAX_API_KEY", "").strip() and os.getenv("MINIMAX_VOICE_ID", "").strip()),
         "scheduler": bool(os.getenv("SCHEDULER_TOKEN", "").strip()),
         "accessProtection": bool(os.getenv("MLP_ACCESS_TOKEN", "").strip()),
@@ -483,10 +497,11 @@ def memories(status: MemoryStatus | None = None, layer: MemoryLayer | None = Non
 
 @app.post("/api/memories", status_code=201)
 def create_memory(body: MemoryCreate) -> dict:
-    timestamp, memory_id = now(), new_id()
+    memory_id = new_id()
     normalized, digest = body.content.strip(), content_hash(body.content.strip())
     try:
         with db() as connection:
+            timestamp = now()
             connection.execute(
                 "INSERT INTO memory_items(id,layer,content,summary,status,importance,valence,arousal,confidence,occurred_at,created_at,updated_at,source_type,source_id,source_hash,tags_json) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (memory_id, body.layer, normalized, body.summary.strip(), body.status, body.importance, body.valence, body.arousal, body.confidence, body.occurred_at, timestamp, timestamp, body.source_type, body.source_id, digest, json.dumps(body.tags, ensure_ascii=False)),
@@ -497,12 +512,20 @@ def create_memory(body: MemoryCreate) -> dict:
             row = connection.execute("SELECT * FROM memory_items WHERE id=?", (memory_id,)).fetchone()
     except sqlite3.IntegrityError as exc:
         raise HTTPException(status_code=409, detail="相同内容已经存在于这一记忆层") from exc
+    if row is None:
+        raise HTTPException(409, "这条内容已被遗忘，不能自动重新写入")
     return memory_dict(row)
 
 
 @app.patch("/api/memories/{memory_id}/status")
 def update_memory_status(memory_id: str, body: MemoryStatusUpdate) -> dict:
     with db() as connection:
+        if body.status == "deleted":
+            row = connection.execute("SELECT * FROM memory_items WHERE id=?",(memory_id,)).fetchone()
+            if not row: raise HTTPException(404,"没有找到这条记忆")
+            previous=memory_dict(row)
+            forget(connection,[memory_id],now)
+            return {**previous,"status":"deleted"}
         cursor = connection.execute("UPDATE memory_items SET status=?,updated_at=? WHERE id=?", (body.status, now(), memory_id))
         if not cursor.rowcount:
             raise HTTPException(status_code=404, detail="没有找到这条记忆")
@@ -552,16 +575,21 @@ def memory_evidence(memory_id: str) -> list[dict]:
     return [dict(row) for row in rows]
 
 
-@app.delete("/api/memories/{memory_id}")
-def delete_memory(memory_id: str) -> dict:
-    """Permanently remove one user-selected memory and its derived references."""
+class MemoryBulkDelete(BaseModel):
+    ids: list[str] = Field(min_length=1, max_length=5000)
+    confirm: Literal[True]
+
+@app.post('/api/memories/bulk-delete')
+def bulk_delete_memories(body: MemoryBulkDelete):
     with db() as connection:
-        if not connection.execute("SELECT 1 FROM memory_items WHERE id=?", (memory_id,)).fetchone():
-            raise HTTPException(status_code=404, detail="没有找到这条记忆")
-        connection.execute("DELETE FROM memory_usage WHERE memory_id=?", (memory_id,))
-        connection.execute("DELETE FROM memory_evidence WHERE memory_id=?", (memory_id,))
-        connection.execute("DELETE FROM memory_items WHERE id=?", (memory_id,))
-    return {"deleted": True, "id": memory_id}
+        count = forget(connection, body.ids, now)
+    return {'deleted': count}
+
+@app.delete('/api/memories/{memory_id}')
+def delete_memory(memory_id: str):
+    with db() as connection:
+        forget(connection, [memory_id], now)
+    return {'deleted': True}
 
 
 @app.get("/api/memory-search")
@@ -625,6 +653,7 @@ def add_call_turn(call_id: str, body: CallTurnCreate) -> dict:
     timestamp, message_id = now(), new_id()
     turn = {"speaker": body.speaker, "text": body.text.strip(), "createdAt": timestamp, "messageId": message_id}
     with db() as connection:
+        assert_source(connection, "call", call_id)
         row = connection.execute("SELECT * FROM calls WHERE id=? AND status='active'", (call_id,)).fetchone()
         if not row:
             raise HTTPException(status_code=404, detail="通话不存在或已经结束")
@@ -655,8 +684,8 @@ def answer_call(call_id: str) -> dict:
 
 @app.post("/api/calls/{call_id}/opening")
 async def open_outgoing_call(call_id: str) -> dict:
-    """Let Shen Yan answer an outgoing call once, then reuse that turn after retries."""
-    api_key = os.getenv("DEEPSEEK_API_KEY")
+    """Let the companion answer an outgoing call once, then reuse that turn after retries."""
+    api_key = model_key()
     if not api_key:
         raise HTTPException(status_code=503, detail="服务端尚未配置 DeepSeek API Key")
     with db() as connection:
@@ -670,20 +699,20 @@ async def open_outgoing_call(call_id: str) -> dict:
             first = turns[0]
             return {"assistant": {"messageId": first.get("messageId"), "text": first["text"]}, "cached": True}
         recent = connection.execute(
-            "SELECT speaker,text FROM messages WHERE call_id IS NULL ORDER BY created_at DESC LIMIT 12"
+            "SELECT speaker,text FROM current_messages WHERE call_id IS NULL ORDER BY created_at DESC LIMIT 12"
         ).fetchall()[::-1]
-        query = "陈钰刚刚主动给沈砚打来电话"
+        query = "用户刚刚主动给陪伴对象打来电话"
         selected = retrieve_memories(connection, query, 6)
         profiles = profile_prompt(connection, now)
         worldbook = worldbook_prompt(connection, "\n".join(row["text"] for row in recent))
         feedback = interaction_feedback(connection, "daily")
     memories = [*profiles, *worldbook, *[f"[{row['layer']}] {row['summary'] or row['content']}" for row, _ in selected], *feedback]
     system = build_system_prompt(detect_scene(query), memories) + (
-        "\n陈钰刚主动拨通了你的电话。你先自然接电话，说一到两句简短口语。"
+        "\n用户刚主动拨通了你的电话。你先自然接电话，说一到两句简短口语。"
         "可以结合最近的事回应，但不要写动作、括号、旁白、标签，也不要解释规则。"
     )
     payload = {
-        "model": os.getenv("DEEPSEEK_MODEL", "deepseek-chat"),
+        "model": model_name(),
         "messages": [{"role": "system", "content": system}, *[
             {"role": "user" if row["speaker"] == "user" else "assistant", "content": row["text"]} for row in recent
         ], {"role": "user", "content": "（电话接通）"}],
@@ -691,7 +720,7 @@ async def open_outgoing_call(call_id: str) -> dict:
     }
     async with httpx.AsyncClient(timeout=60) as client:
         response = await client.post(
-            os.getenv("DEEPSEEK_API_URL", "https://api.deepseek.com/chat/completions"),
+            model_url(),
             headers={"Authorization": f"Bearer {api_key}"}, json=payload,
         )
     if response.is_error:
@@ -732,12 +761,13 @@ def end_call(call_id: str, body: CallEnd) -> dict:
 
 @app.post("/api/calls/{call_id}/reply")
 async def reply_in_call(call_id: str, body: CallReply) -> dict:
-    api_key = os.getenv("DEEPSEEK_API_KEY")
+    api_key = model_key()
     if not api_key:
         raise HTTPException(status_code=503, detail="服务端尚未配置 DeepSeek API Key")
     user_turn = add_call_turn(call_id, CallTurnCreate(speaker="user", text=body.text))
     scene = detect_scene(body.text)
     with db() as connection:
+        assert_source(connection, "call", call_id)
         call = connection.execute("SELECT * FROM calls WHERE id=? AND status='active'", (call_id,)).fetchone()
         if not call:
             raise HTTPException(status_code=404, detail="通话已经结束")
@@ -749,7 +779,7 @@ async def reply_in_call(call_id: str, body: CallReply) -> dict:
     memories = [*profiles, *worldbook, *[f"[{row['layer']}] {row['summary'] or row['content']}" for row, _ in selected], *feedback]
     system = build_system_prompt(scene, memories) + "\n你们正在实时语音通话。说得自然、短一些，像真的电话口语；不要写动作括号、旁白、标签或舞台说明。"
     payload = {
-        "model": os.getenv("DEEPSEEK_MODEL", "deepseek-chat"),
+        "model": model_name(),
         "messages": [{"role": "system", "content": system}, *[
             {"role": "assistant" if item["speaker"] == "assistant" else "user", "content": item["text"]} for item in turns
         ]],
@@ -758,7 +788,7 @@ async def reply_in_call(call_id: str, body: CallReply) -> dict:
     }
     async with httpx.AsyncClient(timeout=60) as client:
         response = await client.post(
-            os.getenv("DEEPSEEK_API_URL", "https://api.deepseek.com/chat/completions"),
+            model_url(),
             headers={"Authorization": f"Bearer {api_key}"}, json=payload,
         )
     if response.is_error:
@@ -773,11 +803,15 @@ async def reply_in_call(call_id: str, body: CallReply) -> dict:
 
 @app.post("/api/calls/{call_id}/memory-candidates")
 async def extract_call_memories(call_id: str) -> dict:
-    api_key = os.getenv("DEEPSEEK_API_KEY")
+    with db() as connection:
+        request_epoch = identity_state(connection)["epoch"]
+        extraction_started = now()
+    api_key = model_key()
     if not api_key:
         raise HTTPException(status_code=503, detail="服务端尚未配置 DeepSeek API Key")
     job_id = f"call-memory:{call_id}"
     with db() as connection:
+        assert_source(connection, "call", call_id)
         call = connection.execute("SELECT * FROM calls WHERE id=? AND status='answered'", (call_id,)).fetchone()
         if not call:
             raise HTTPException(status_code=404, detail="通话尚未正常结束")
@@ -795,7 +829,7 @@ async def extract_call_memories(call_id: str) -> dict:
             status='running',attempts=memory_jobs.attempts+1,last_error=NULL,payload_json=excluded.payload_json,updated_at=excluded.updated_at""",
             (job_id, "call_extract", "running", None, 1, None, payload, timestamp, timestamp),
         )
-    transcript = "\n".join(f"{'陈钰' if turn['speaker']=='user' else '沈砚'}：{turn['text']}" for turn in turns)[:50000]
+    transcript = "\n".join(f"{'用户' if turn['speaker']=='user' else '陪伴对象'}：{turn['text']}" for turn in turns)[:50000]
     prompt = f"""从这次真实电话中提取少量值得长期保留的记忆候选。普通寒暄不要提取，不要编造。
 分类只能是 relationship、user、event、feeling、plan、sample。
 返回严格 JSON：{{"candidates":[{{"layer":"event","summary":"简洁事实","evidence":"支持该事实的电话原文","confidence":0.8}}]}}。
@@ -805,14 +839,17 @@ async def extract_call_memories(call_id: str) -> dict:
     try:
         async with httpx.AsyncClient(timeout=60) as client:
             response = await client.post(
-                os.getenv("DEEPSEEK_API_URL", "https://api.deepseek.com/chat/completions"),
+                model_url(),
                 headers={"Authorization": f"Bearer {api_key}"},
-                json={"model": os.getenv("DEEPSEEK_MODEL", "deepseek-chat"), "messages": [{"role": "user", "content": prompt}], "temperature": 0.15, "response_format": {"type": "json_object"}},
+                json={"model": model_name(), "messages": [{"role": "user", "content": prompt}], "temperature": 0.15, "response_format": {"type": "json_object"}},
             )
         response.raise_for_status()
         candidates = parse_candidate_payload(response.json()["choices"][0]["message"]["content"])
         created_ids: list[str] = []
         with db() as connection:
+            assert_current(connection, request_epoch)
+            if connection.execute("SELECT 1 FROM memory_tombstones WHERE deleted_at>=? LIMIT 1",(extraction_started,)).fetchone():
+                raise HTTPException(409, "记忆已更新，请重新整理")
             for candidate in candidates:
                 memory_id, timestamp = new_id(), now()
                 digest = content_hash(candidate["summary"])
@@ -841,7 +878,10 @@ async def extract_call_memories(call_id: str) -> dict:
 @app.post("/api/memories/extract-recent")
 async def extract_recent_chat_memories() -> dict:
     """Turn settled v2 chat into reviewable memory candidates without blocking replies."""
-    api_key = os.getenv("DEEPSEEK_API_KEY")
+    with db() as connection:
+        request_epoch = identity_state(connection)["epoch"]
+        extraction_started = now()
+    api_key = model_key()
     if not api_key:
         raise HTTPException(status_code=503, detail="服务端尚未配置 DeepSeek API Key")
     job_id = "recent-chat-memory"
@@ -856,16 +896,16 @@ async def extract_recent_chat_memories() -> dict:
                     return {"created": 0, "items": [], "processed": 0, "waiting": 0, "reason": "最近聊天正在整理"}
             except (TypeError, ValueError):
                 pass
-        cursor_time = ""
+        cursor_time = identity_state(connection)["context_since"]
         cursor_id = ""
         if existing and existing["cursor"]:
             try:
                 cursor_data = json.loads(existing["cursor"])
-                cursor_time, cursor_id = str(cursor_data.get("createdAt") or ""), str(cursor_data.get("id") or "")
+                cursor_time, cursor_id = max(cursor_time, str(cursor_data.get("createdAt") or "")), str(cursor_data.get("id") or "")
             except (json.JSONDecodeError, AttributeError):
                 cursor_time = str(existing["cursor"])
         rows = connection.execute(
-            """SELECT id,speaker,text,created_at FROM messages
+            """SELECT id,speaker,text,created_at FROM current_messages
             WHERE call_id IS NULL AND kind IN ('text','voice') AND created_at<=?
             AND (created_at>? OR (created_at=? AND id>?))
             ORDER BY created_at,id LIMIT 40""",
@@ -880,7 +920,7 @@ async def extract_recent_chat_memories() -> dict:
             status='running',attempts=memory_jobs.attempts+1,last_error=NULL,payload_json=excluded.payload_json,updated_at=excluded.updated_at""",
             (job_id, "recent_chat_extract", "running", existing["cursor"] if existing else None, 1, None, payload, timestamp, timestamp),
         )
-    transcript = "\n".join(f"{'陈钰' if row['speaker']=='user' else '沈砚'}：{row['text']}" for row in rows)[:50000]
+    transcript = "\n".join(f"{'用户' if row['speaker']=='user' else '陪伴对象'}：{row['text']}" for row in rows)[:50000]
     prompt = f"""从这段已经结束一会儿的真实聊天中，提取少量值得长期保留的记忆候选。普通寒暄不要提取，不要把台词改写成人格事实，不要编造。
 分类只能是 relationship、user、event、feeling、plan、sample。
 返回严格 JSON：{{"candidates":[{{"layer":"event","summary":"简洁事实","evidence":"支持该事实的聊天原文","confidence":0.8}}]}}。
@@ -890,15 +930,18 @@ async def extract_recent_chat_memories() -> dict:
     try:
         async with httpx.AsyncClient(timeout=60) as client:
             response = await client.post(
-                os.getenv("DEEPSEEK_API_URL", "https://api.deepseek.com/chat/completions"),
+                model_url(),
                 headers={"Authorization": f"Bearer {api_key}"},
-                json={"model": os.getenv("DEEPSEEK_MODEL", "deepseek-chat"), "messages": [{"role": "user", "content": prompt}], "temperature": 0.15, "response_format": {"type": "json_object"}},
+                json={"model": model_name(), "messages": [{"role": "user", "content": prompt}], "temperature": 0.15, "response_format": {"type": "json_object"}},
             )
         response.raise_for_status()
         candidates = parse_candidate_payload(response.json()["choices"][0]["message"]["content"])
         created_ids: list[str] = []
         source_id = f"live-chat:{rows[0]['id']}:{rows[-1]['id']}"
         with db() as connection:
+            assert_current(connection, request_epoch)
+            if connection.execute("SELECT 1 FROM memory_tombstones WHERE deleted_at>=? LIMIT 1",(extraction_started,)).fetchone():
+                raise HTTPException(409, "记忆已更新，请重新整理")
             for candidate in candidates:
                 memory_id, timestamp = new_id(), now()
                 cursor = connection.execute(
@@ -927,7 +970,7 @@ async def extract_recent_chat_memories() -> dict:
 
 @app.post("/api/chat/stream")
 async def chat_stream(body: ChatRequest, request: Request) -> StreamingResponse:
-    api_key = os.getenv("DEEPSEEK_API_KEY")
+    api_key = model_key()
     if not api_key:
         raise HTTPException(status_code=503, detail="服务端尚未配置 DeepSeek API Key")
     user, _, selected, payload, run_id, cached_answer = prepare_chat(body)
@@ -947,7 +990,7 @@ async def chat_stream(body: ChatRequest, request: Request) -> StreamingResponse:
             async with httpx.AsyncClient(timeout=httpx.Timeout(90, connect=15)) as client:
                 async with client.stream(
                     "POST",
-                    os.getenv("DEEPSEEK_API_URL", "https://api.deepseek.com/chat/completions"),
+                    model_url(),
                     headers={"Authorization": f"Bearer {api_key}"},
                     json=payload,
                 ) as response:
@@ -994,48 +1037,21 @@ async def chat_stream(body: ChatRequest, request: Request) -> StreamingResponse:
     return StreamingResponse(generate(), media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 
-@app.post("/api/chat")
+@app.post('/api/chat')
 async def chat(body: ChatRequest) -> dict:
-    api_key = os.getenv("DEEPSEEK_API_KEY")
-    if not api_key:
-        raise HTTPException(status_code=503, detail="服务端尚未配置 DeepSeek API Key")
-    user = {"id": new_id(), "speaker": "user", "kind": "text", "text": body.text.strip(), "createdAt": now(), "callId": None}
-    with db() as connection:
-        connection.execute("INSERT INTO messages VALUES(?,?,?,?,?,?)", (user["id"], user["speaker"], user["kind"], user["text"], user["createdAt"], None))
-        recent = list(connection.execute("SELECT speaker,text FROM messages ORDER BY created_at DESC LIMIT 24"))[::-1]
-        scene = detect_scene(user["text"])
-        advance_morning(connection, now())
-        record_life_event(connection, user["createdAt"], user["id"], scene.name)
-        selected = retrieve_memories(connection, user["text"], 8)
-        profiles = profile_prompt(connection, now)
-        feedback = interaction_feedback(connection, scene.name)
-        legacy = [] if selected else connection.execute("SELECT category,text FROM memories WHERE active=1 ORDER BY created_at DESC LIMIT 8").fetchall()
-
-    prompt_memories: list[str] = []
-    if selected:
-        prompt_memories = [f"[{row['layer']}] {row['summary'] or row['content']}" for row, _ in selected]
-    elif legacy:
-        prompt_memories = [f"[旧版/{item['category']}] {item['text']}" for item in legacy]
-    prompt_memories = [*profiles, *prompt_memories, *feedback]
-    system = build_system_prompt(scene, prompt_memories) + THOUGHT_PROMPT
-    payload = {
-        "model": os.getenv("DEEPSEEK_MODEL", "deepseek-chat"),
-        "messages": [{"role": "system", "content": system}, *[{"role": "assistant" if item["speaker"] == "assistant" else "user", "content": item["text"]} for item in recent]],
-        "temperature": 0.8,
-        "stream": False,
-    }
+    if not model_key(): raise HTTPException(503, '服务端尚未配置模型接口')
+    user, _, selected, payload, run_id, cached = prepare_chat(body)
+    if cached:
+        with db() as c:
+            row=c.execute('SELECT m.* FROM messages m JOIN chat_runs r ON r.assistant_message_id=m.id WHERE r.id=?',(run_id,)).fetchone()
+            return {'user':user,'assistant':message_dict(row),'memoryIds':[],'scene':detect_scene(body.text).name}
+    payload['stream']=False
     async with httpx.AsyncClient(timeout=60) as client:
-        response = await client.post(os.getenv("DEEPSEEK_API_URL", "https://api.deepseek.com/chat/completions"), headers={"Authorization": f"Bearer {api_key}"}, json=payload)
-    if response.is_error:
-        raise HTTPException(status_code=502, detail="模型服务暂时不可用")
-    answer = response.json()["choices"][0]["message"]["content"].strip()
-    answer = await complete_thought(answer, payload['messages'])
-    assistant = {"id": new_id(), "speaker": "assistant", "kind": "text", "text": answer, "createdAt": now(), "callId": None}
-    with db() as connection:
-        connection.execute("INSERT INTO messages VALUES(?,?,?,?,?,?)", (assistant["id"], assistant["speaker"], assistant["kind"], assistant["text"], assistant["createdAt"], None))
-        for rank, (row, score) in enumerate(selected, start=1):
-            connection.execute("INSERT INTO memory_usage VALUES(?,?,?,?,?)", (assistant["id"], row["id"], rank, score, now()))
-    return {"user": user, "assistant": assistant, "memoryIds": [row["id"] for row, _ in selected], "scene": scene.name}
+        response=await client.post(model_url(),headers={'Authorization':f'Bearer {model_key()}'},json=payload)
+    if response.is_error: raise HTTPException(502, '模型服务暂时不可用')
+    answer=await complete_thought(response.json()['choices'][0]['message']['content'].strip(),payload['messages'])
+    assistant=finish_chat(run_id,answer,selected)
+    return {'user':user,'assistant':assistant,'memoryIds':[r['id'] for r,_ in selected],'scene':detect_scene(body.text).name}
 
 
 @app.post('/api/messages/{message_id}/thought')
@@ -1047,11 +1063,14 @@ async def message_thought(message_id: str) -> dict:
         dialogue, thought = split_thought(row['text'])
         if thought:
             return {'thought':thought, 'generated':False}
+        if row['created_at'] < identity_state(connection)['context_since']:
+            return {'thought':'这条旧对话没有保存思绪，不由当前人格补写。','generated':False}
+        profiles = profile_prompt(connection, now)
         recent = list(connection.execute(
-            'SELECT speaker,text FROM messages WHERE created_at<? OR (created_at=? AND rowid<?) ORDER BY created_at DESC,rowid DESC LIMIT 24',
+            'SELECT speaker,text FROM messages WHERE created_at>=(SELECT context_since FROM identity_state WHERE id=1) AND (created_at<? OR (created_at=? AND rowid<?)) ORDER BY created_at DESC,rowid DESC LIMIT 24',
             (row['created_at'], row['created_at'], row['sequence'])))[::-1]
     # Use only context preceding this reply; later conversations cannot leak into its mood.
-    context = [{'role':'system','content':build_system_prompt(detect_scene(dialogue), [])+THOUGHT_PROMPT},
+    context = [{'role':'system','content':build_system_prompt(detect_scene(dialogue), profiles)+THOUGHT_PROMPT},
                *[{'role':item['speaker'], 'content':split_thought(item['text'])[0]} for item in recent]]
     try:
         thought = await generate_thought(context, dialogue)
