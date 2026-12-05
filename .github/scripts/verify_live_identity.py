@@ -16,8 +16,12 @@ def verify():
     profiles=read('/api/profiles')
     assert {p['subject'] for p in profiles}=={'companion','user'}
     assert all(e['epoch']==identity['epoch'] for e in identity['entries'])
-    memories=read('/api/memories?limit=5000')
-    assert all(m['createdAt']>=identity['memory_since'] for m in memories)
+    offset=0
+    while True:
+        memories=read(f'/api/memories?limit=500&offset={offset}')
+        assert all(m['createdAt']>=identity['memory_since'] for m in memories)
+        if len(memories)<500:break
+        offset+=len(memories)
     print(json.dumps({'identityVerified':True,'deletedLegacyMemories':identity['deleted_count'],'currentMemories':health['memoryCount'],'confirmedEntries':sum(e['status']=='confirmed' for e in identity['entries'])}))
 
 if __name__=='__main__':

@@ -7,11 +7,13 @@ on:
       - "v2/**"
       - "render.yaml"
       - ".github/workflows/v2-verify.yml"
+      - ".github/scripts/verify_live_identity.py"
   pull_request:
     paths:
       - "v2/**"
       - "render.yaml"
       - ".github/workflows/v2-verify.yml"
+      - ".github/scripts/verify_live_identity.py"
   workflow_dispatch:
 
 concurrency:
