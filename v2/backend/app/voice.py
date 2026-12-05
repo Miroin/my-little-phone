@@ -115,8 +115,11 @@ def build_router(db_factory: Callable[[], sqlite3.Connection], now: Callable[[],
                     raise HTTPException(status_code=409, detail="这条语音正在由另一个请求处理") from exc
         try:
             audio, duration_ms = await _minimax_synthesize(transcript)
-            path.write_bytes(audio)
             with db_factory() as connection:
+                connection.execute('BEGIN IMMEDIATE')
+                if not connection.execute('SELECT 1 FROM messages WHERE id=?',(message_id,)).fetchone():
+                    raise HTTPException(409, '这条消息已删除，停止生成语音')
+                path.write_bytes(audio)
                 _, thought = split_thought(message["text"])
                 stored = transcript + (f"\n[[心绪]]{thought}[[/心绪]]" if thought else "")
                 connection.execute("UPDATE messages SET kind='voice',text=? WHERE id=?", (stored, message_id))

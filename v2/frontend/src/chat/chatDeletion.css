@@ -1,0 +1,12 @@
+.private-chat .chat-record-manager{flex:none;padding:10px 14px;background:var(--surface,#fffaf7);border-block:1px solid #b49faa40;font-size:12px;max-height:28dvh;overflow:auto}
+.private-chat .chat-record-manager>div{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.private-chat .chat-record-manager p{font-size:11px;line-height:1.6;margin:6px 0;color:#776979}
+.private-chat .chat-record-manager button{min-height:36px;padding:6px 10px;border:1px solid #b49faa60;border-radius:10px;background:transparent;color:inherit}
+.private-chat .chat-delete-action{color:#a34257!important}
+.private-chat .chat-record-manager button:disabled,.private-chat .message-actions button:disabled{opacity:.45;cursor:not-allowed}
+.private-chat .chat-message-check{display:flex;align-items:center;justify-content:center;min-width:32px;min-height:44px;align-self:center;flex-shrink:0}
+.private-chat .chat-message-check input{flex:none;padding:0;min-width:18px;width:18px;height:18px;accent-color:#946a85}
+.private-chat .message-line article{min-width:0;overflow-wrap:anywhere}
+.private-chat .chat-delete-error{flex:none;font-size:12px;line-height:1.5;color:#a34257;margin:4px 14px}
+.private-chat .message-actions{flex-wrap:wrap}
+@media(max-width:360px){.private-chat .correspondence-toolbar{gap:5px}.private-chat .correspondence-toolbar>span{font-size:8px;letter-spacing:1px}}

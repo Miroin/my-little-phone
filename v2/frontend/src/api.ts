@@ -314,3 +314,15 @@ export async function subscribeToPush():Promise<void>{
 }
 
 export async function bulkDeleteMemories(ids:string[]):Promise<number>{const response=await apiFetch(`${API_BASE}/api/memories/bulk-delete`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ids,confirm:true})});const data=await response.json().catch(()=>null);if(!response.ok)throw new Error(data?.detail||'记忆删除失败，未假定已删除');return data.deleted;}
+
+export async function deleteChatMessages(scope:'selected'|'all',ids:string[]=[]):Promise<number>{
+  const response=await apiFetch(`${API_BASE}/api/messages/delete`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({scope,ids,confirm:true})});
+  const data=await response.json().catch(()=>null);
+  if(!response.ok)throw new Error(data?.detail||'聊天记录未能删除，请重试');
+  return data.deleted;
+}
+export async function loadDeletedMessageIds():Promise<string[]>{
+  const response=await apiFetch(`${API_BASE}/api/messages/deleted`);
+  if(!response.ok)throw new Error('无法同步聊天删除状态');
+  return response.json();
+}

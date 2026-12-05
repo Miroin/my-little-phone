@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from .chat_deletion import install as install_chat_deletion, build_router as build_chat_deletion_router
 from .model_provider import model_key, model_url, model_name
 
 import hashlib
@@ -161,6 +162,7 @@ def db() -> sqlite3.Connection:
     install_site_schema(connection)
     install_repository_schema(connection)
     install_identity(connection, now)
+    install_chat_deletion(connection)
     connection.commit()
     return connection
 
@@ -173,6 +175,7 @@ app.include_router(build_proactive_router(db, now, new_id))
 app.include_router(build_notification_router(db, now, new_id))
 app.include_router(build_profile_router(db, now))
 app.include_router(build_identity_router(db, now))
+app.include_router(build_chat_deletion_router(db, now, AUDIO_PATH))
 app.include_router(build_life_router(db, now, new_id))
 app.include_router(build_worldbook_router(db, now, new_id))
 app.include_router(build_qqmusic_router(db))
@@ -346,6 +349,8 @@ def sse(event: str, data: dict) -> str:
 def prepare_chat(body: ChatRequest) -> tuple[dict, list[sqlite3.Row], list[tuple[sqlite3.Row, float]], object, str, str]:
     run_id = body.request_id or new_id()
     with db() as connection:
+        if connection.execute("SELECT 1 FROM chat_run_tombstones WHERE id=?", (run_id,)).fetchone():
+            raise HTTPException(409, "这次发送对应的聊天已删除，请重新发送")
         old_run = connection.execute("SELECT created_at FROM chat_runs WHERE id=?", (run_id,)).fetchone()
         if old_run and old_run[0] < identity_state(connection)["context_since"]:
             raise HTTPException(409, "这次发送属于旧人格，请重新发起")

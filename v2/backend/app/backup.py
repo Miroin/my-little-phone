@@ -14,7 +14,7 @@ from pydantic import BaseModel
 
 
 BACKUP_TABLES = (
-    "identity_state", "memory_tombstones", "blocked_memory_sources", "identity_entries", "identity_history", "identity_dialogue", "identity_archives",
+    "message_tombstones", "chat_run_tombstones", "identity_state", "memory_tombstones", "blocked_memory_sources", "identity_entries", "identity_history", "identity_dialogue", "identity_archives",
     "messages", "memories", "calls", "memory_items", "memory_evidence", "memory_jobs",
     "memory_feedback", "memory_usage", "import_batches", "imported_conversations",
     "imported_messages", "memory_candidates", "memory_candidate_conflicts",
@@ -132,6 +132,7 @@ def build_router(db_factory: Callable[[], sqlite3.Connection], now: Callable[[],
             incoming_identity = payload.get('tables', {}).get('identity_state', [])
             pristine = (not connection.execute('SELECT 1 FROM messages LIMIT 1').fetchone()
                         and not connection.execute('SELECT 1 FROM identity_history LIMIT 1').fetchone()
+                        and not connection.execute('SELECT 1 FROM message_tombstones LIMIT 1').fetchone()
                         and not connection.execute('SELECT 1 FROM memory_tombstones LIMIT 1').fetchone()
                         and not connection.execute("SELECT 1 FROM character_profiles WHERE display_name!='' AND display_name!='未命名' LIMIT 1").fetchone())
             if pristine and incoming_identity and incoming_identity[0].get('migration') == current_identity['migration']:
@@ -162,6 +163,13 @@ def build_router(db_factory: Callable[[], sqlite3.Connection], now: Callable[[],
                         row = {**row, 'enabled': 0}
                     if table in ('memory_evidence','memory_usage') and not connection.execute('SELECT 1 FROM memory_items WHERE id=?',(row.get('memory_id'),)).fetchone():
                         continue
+                    if table in ('audio_assets','memory_feedback','memory_usage','proactive_events') and connection.execute('SELECT 1 FROM message_tombstones WHERE id=?',(row.get('message_id'),)).fetchone():
+                        continue
+                    if table == 'chat_runs' and any(connection.execute('SELECT 1 FROM message_tombstones WHERE id=?',(row.get(k),)).fetchone() for k in ('user_message_id','assistant_message_id')):
+                        continue
+                    if table == 'calls':
+                        turns=json.loads(row.get('turns_json','[]'))
+                        row={**row,'turns_json':json.dumps([t for t in turns if not connection.execute('SELECT 1 FROM message_tombstones WHERE id=?',(t.get('messageId'),)).fetchone()],ensure_ascii=False)}
                     if table == "audio_assets":
                         row = {**row, "path": str(audio_dir / f"{row['id']}.mp3")}
                     elif table == "media_assets":
@@ -177,6 +185,8 @@ def build_router(db_factory: Callable[[], sqlite3.Connection], now: Callable[[],
                     count += cursor.rowcount
                 inserted[table] = count
             for asset_id, encoded in payload.get("audioFiles", {}).items():
+                if not connection.execute("SELECT 1 FROM audio_assets WHERE id=?",(asset_id,)).fetchone():
+                    continue
                 target = audio_dir / f"{asset_id}.mp3"
                 if not target.exists():
                     try:
