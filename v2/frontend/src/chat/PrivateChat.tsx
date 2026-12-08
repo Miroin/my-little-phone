@@ -16,8 +16,9 @@ function readAppearance():Appearance{
 }
 function clock(value:string){const date=new Date(value);return Number.isNaN(date.getTime())?'':date.toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'});}
 const DRAFT_KEY='mlp_v2_chat_draft';
-function readDraft():string{try{return localStorage.getItem(DRAFT_KEY)||'';}catch{return '';}}
-function writeDraft(value:string){try{if(value)localStorage.setItem(DRAFT_KEY,value);else localStorage.removeItem(DRAFT_KEY);}catch{}}
+function draftKey(scope:string){return DRAFT_KEY+':'+scope;}
+function readDraft(scope:string):string{try{return localStorage.getItem(draftKey(scope))||localStorage.getItem(DRAFT_KEY)||'';}catch{return '';}}
+function writeDraft(scope:string,value:string){try{const key=draftKey(scope);if(value)localStorage.setItem(key,value);else localStorage.removeItem(key);}catch{}}
 
 export function PrivateChat({onDelete,deleting=false,companionName='未命名',avatars,onEditAvatar,messages,messagesRef,input,setInput,busy,error,retry,onRetry,onSubmit,onStop,onGallery,hasOlder,loadingOlder,onOlder,volume,transcripts,onTranscript,onRetryVoice,draftStatus,thoughtLoader}:{
   onDelete?:(scope:'selected'|'all',ids?:string[])=>Promise<number>;deleting?:boolean;
@@ -47,10 +48,11 @@ export function PrivateChat({onDelete,deleting=false,companionName='未命名',a
   async function copyMessage(message:Message){try{await navigator.clipboard.writeText(message.speaker==='assistant'?splitThought(message.text).dialogue:message.text);setActionStatus('已复制消息');setSelected('');}catch{setActionStatus('浏览器未允许复制，请长按文字选择复制。');}}
   function quoteMessage(message:Message){setInput('引用'+(message.speaker==='user'?'我':companionName)+'：\n「'+(message.speaker==='assistant'?splitThought(message.text).dialogue:message.text).slice(0,500)+'」\n\n'+input);setSelected('');setActionStatus('已放入引用，可编辑后发送');textarea.current?.focus();}
   const [appearance,setAppearance]=useState(readAppearance),[appearanceError,setAppearanceError]=useState('');
+  const draftScope=companionName;
   const restored=useRef(false);
   const [draftRestored,setDraftRestored]=useState(false);
-  useEffect(()=>{if(restored.current)return;restored.current=true;if(!input){const saved=readDraft();if(saved){setInput(saved);setDraftRestored(true);}}},[]);
-  useEffect(()=>{if(!restored.current)return;if(input.trim())writeDraft(input);else writeDraft('');},[input]);
+  useEffect(()=>{if(restored.current)return;restored.current=true;if(!input){const saved=readDraft(draftScope);if(saved){setInput(saved);setDraftRestored(true);}}},[]);
+  useEffect(()=>{if(!restored.current)return;if(input.trim())writeDraft(draftScope,input);else writeDraft(draftScope,'');},[input,draftScope]);
   const textarea=useRef<HTMLTextAreaElement>(null),settings=useRef<HTMLDetailsElement>(null),picker=useRef<HTMLInputElement>(null);
   useLayoutEffect(()=>{if(textarea.current){const field=textarea.current;field.style.height='auto';const height=field.scrollHeight+2;field.style.height=`${Math.min(124,height)}px`;field.style.overflowY=height>124?'auto':'hidden';}},[input]);
   useEffect(()=>{const dismiss=(event:KeyboardEvent)=>{if(event.key==='Escape'&&settings.current)settings.current.open=false;};document.addEventListener('keydown',dismiss);return()=>document.removeEventListener('keydown',dismiss);},[]);
@@ -95,6 +97,6 @@ export function PrivateChat({onDelete,deleting=false,companionName='未命名',a
     {!term&&scroll.away&&<button className="return-latest" type="button" onClick={scroll.toLatest}>{scroll.unread?'有新消息 · 回到底部':'回到最新消息'} ↓</button>}
     </div>
     <div className="chat-feedback" aria-live="polite">{actionStatus&&<span className="message-action-status">{actionStatus}</span>}{draftRestored&&<small className="draft-status">已恢复上次未发送的草稿</small>}{draftStatus&&<small className="draft-status">{draftStatus}</small>}{error?<p className="error">{error}{retry&&!busy&&<button className="retry-inline" onClick={onRetry}>重试</button>}</p>:busy?<span className="reply-status">陪伴对象正在回复<span>···</span></span>:null}</div>
-    <form className="correspondence-composer" onSubmit={event=>{if(!busy&&!deleting&&input.trim()){setQuery('');scroll.follow.current=true;setActionStatus('');writeDraft('');}if(deleting){event.preventDefault();return;}onSubmit(event);}}><button type="button" className="round" aria-label="打开相册" onClick={onGallery}><QuietIcon name="photo"/></button><textarea ref={textarea} rows={1} aria-label="聊天消息" value={input} onChange={event=>{setInput(event.target.value);if(draftRestored)setDraftRestored(false);}} placeholder="想和他说点什么…" onKeyDown={event=>{if(event.key==='Enter'&&!event.shiftKey&&!event.nativeEvent.isComposing){event.preventDefault();event.currentTarget.form?.requestSubmit();}}}/>{busy?<button type="button" className="stop-send" onClick={onStop}>停止</button>:<button className="send-message" aria-label="发送消息" disabled={deleting||!input.trim()}><QuietIcon name="send"/></button>}</form>
+    <form className="correspondence-composer" onSubmit={event=>{if(!busy&&!deleting&&input.trim()){setQuery('');scroll.follow.current=true;setActionStatus('');writeDraft(draftScope,'');}if(deleting){event.preventDefault();return;}onSubmit(event);}}><button type="button" className="round" aria-label="打开相册" onClick={onGallery}><QuietIcon name="photo"/></button><textarea ref={textarea} rows={1} aria-label="聊天消息" value={input} onChange={event=>{setInput(event.target.value);if(draftRestored)setDraftRestored(false);}} placeholder="想和他说点什么…" onKeyDown={event=>{if(event.key==='Enter'&&!event.shiftKey&&!event.nativeEvent.isComposing){event.preventDefault();event.currentTarget.form?.requestSubmit();}}}/>{busy?<button type="button" className="stop-send" onClick={onStop}>停止</button>:<button className="send-message" aria-label="发送消息" disabled={deleting||!input.trim()}><QuietIcon name="send"/></button>}</form>
   </section>;
 }
