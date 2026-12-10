@@ -9,4 +9,13 @@
 .private-chat .message-line article{min-width:0;overflow-wrap:anywhere}
 .private-chat .chat-delete-error{flex:none;font-size:12px;line-height:1.5;color:#a34257;margin:4px 14px}
 .private-chat .message-actions{flex-wrap:wrap}
+.private-chat .message-thought{max-height:9.5em;overflow:auto;overscroll-behavior:contain}
+.private-chat .message-thought .thought-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:2px}
+.private-chat .message-thought .thought-head small{font-size:10px;letter-spacing:1px;opacity:.7}
+.private-chat .message-thought .thought-collapse,.private-chat .message-thought .thought-more{min-height:32px;padding:4px 10px;border:1px solid #b49faa60;border-radius:9px;background:transparent;color:inherit;font-size:11px}
+.private-chat .message-thought .thought-collapse{min-height:28px;padding:2px 8px}
+.private-chat .message-thought p{display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+.private-chat .message-thought p.thought-expanded{display:block;-webkit-line-clamp:unset;overflow:visible}
+.private-chat .message-thought .thought-more{margin-top:4px}
+@media(max-width:393px){.private-chat .message-thought{max-height:8.5em}.private-chat .message-thought .thought-collapse,.private-chat .message-thought .thought-more{min-height:36px}}
 @media(max-width:360px){.private-chat .correspondence-toolbar{gap:5px}.private-chat .correspondence-toolbar>span{font-size:8px;letter-spacing:1px}}
