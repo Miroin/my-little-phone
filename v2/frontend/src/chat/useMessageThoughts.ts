@@ -11,6 +11,7 @@ export function useMessageThoughts(messages:Message[],loader=loadMessageThought)
   const pending=useRef(new Set<string>()),mounted=useRef(true);
   useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;};},[]);
   function toggleThought(message:Message){const id=thoughtKey(message);setOpenThoughts(current=>{const next=new Set(current);if(next.has(id))next.delete(id);else next.add(id);return next;});}
+  function closeThought(message:Message){const id=thoughtKey(message);setOpenThoughts(current=>{if(!current.has(id))return current;const next=new Set(current);next.delete(id);return next;});}
   function retryThought(message:Message){setThoughts(current=>{const next={...current};delete next[message.id];return next;});}
   useEffect(()=>{
     for(const message of messages){
@@ -20,5 +21,5 @@ export function useMessageThoughts(messages:Message[],loader=loadMessageThought)
       loader(message.id).then(value=>{if(mounted.current)setThoughts(current=>({...current,[message.id]:value}));},error=>{if(mounted.current)setThoughts(current=>({...current,[message.id]:{error:error instanceof Error?error.message:'思绪暂时没生成出来，请重试'}}));}).finally(()=>pending.current.delete(message.id));
     }
   },[messages,openThoughts,thoughts,loader]);
-  return {openThoughts,thoughts,toggleThought,retryThought};
+  return {openThoughts,thoughts,toggleThought,closeThought,retryThought};
 }
