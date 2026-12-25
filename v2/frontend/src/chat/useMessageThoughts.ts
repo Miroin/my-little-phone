@@ -29,6 +29,7 @@ export function useMessageThoughts(messages:Message[],loader=loadMessageThought)
   function closeThought(message:Message){const id=thoughtKey(message);setOpenThoughts(current=>{if(!current.has(id))return current;const next=new Set(current);next.delete(id);return next;});}
   function retryThought(message:Message){setThoughts(current=>{const next={...current};delete next[message.id];return next;});}
   function toggleExpandedThought(message:Message){const id=thoughtKey(message);setExpandedThoughts(current=>{const next=new Set(current);if(next.has(id))next.delete(id);else next.add(id);return next;});}
+  function setThoughtExpanded(message:Message,expanded:boolean){const id=thoughtKey(message);setExpandedThoughts(current=>{const has=current.has(id);if(has===expanded)return current;const next=new Set(current);if(expanded)next.add(id);else next.delete(id);return next;});}
   function toggleCollapsedThought(message:Message){const id=thoughtKey(message);setCollapsedThoughts(current=>{const next=new Set(current);if(next.has(id))next.delete(id);else next.add(id);return next;});}
   function setAllThoughtsExpanded(expanded:boolean){const ids=messages.filter(message=>message.speaker==='assistant'&&message.kind!=='call_event'&&!message.id.startsWith('stream-')&&(splitThought(message.text).thought||thoughts[message.id]?.thought)).map(thoughtKey);setExpandedThoughts(current=>{const next=new Set(current);for(const id of ids){if(expanded)next.add(id);else next.delete(id);}return next;});}
   useEffect(()=>{
@@ -39,5 +40,5 @@ export function useMessageThoughts(messages:Message[],loader=loadMessageThought)
       loader(message.id).then(value=>{if(mounted.current)setThoughts(current=>({...current,[message.id]:value}));},error=>{if(mounted.current)setThoughts(current=>({...current,[message.id]:{error:error instanceof Error?error.message:'思绪暂时没生成出来，请重试'}}));}).finally(()=>pending.current.delete(message.id));
     }
   },[messages,openThoughts,thoughts,loader]);
-  return {openThoughts,expandedThoughts,collapsedThoughts,thoughts,toggleThought,closeThought,retryThought,toggleExpandedThought,toggleCollapsedThought,setAllThoughtsExpanded};
+  return {openThoughts,expandedThoughts,collapsedThoughts,thoughts,toggleThought,closeThought,retryThought,toggleExpandedThought,setThoughtExpanded,toggleCollapsedThought,setAllThoughtsExpanded};
 }
